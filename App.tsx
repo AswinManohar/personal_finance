@@ -59,6 +59,14 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boole
   }
 }
 
+// The 9 blob sections a push can carry (matches BLOB_SECTION_KEYS in
+// services/supabaseService.ts). `expenses`/`deletedExpenseIds` are handled by
+// their own dedicated table and are never gated through this list.
+const SYNCED_BLOB_KEYS = [
+  'portfolio', 'stocks', 'income', 'investment', 'goal', 'fire',
+  'netWorthData', 'emergencyFund', 'loans',
+] as const;
+
 // Helper hook for local storage persistence
 function usePersistedState<T>(key: string, initialValue: T): [T, React.Dispatch<React.SetStateAction<T>>] {
   const [state, setState] = useState<T>(() => {
@@ -119,6 +127,12 @@ const AppMain: React.FC = () => {
     [netWorthData, stocks, portfolio]
   );
 
+  // Tracks the last-known JSON of each blob section, so a push only carries
+  // sections that actually changed since the last pull/push — otherwise this
+  // client's stale in-memory copy of, say, `loans` would silently clobber an
+  // edit an external agent (Hermes) just wrote straight into the database.
+  const lastSyncedSectionsRef = useRef<Record<string, string>>({});
+
   const pullInProgressRef = useRef(false);
   const syncInProgressRef = useRef(false);
   // Set when a push is asked for while one is already running. The running
@@ -163,12 +177,36 @@ const AppMain: React.FC = () => {
         // Normalised on the way in, so the state always matches the declared
         // shape. This is not migration: a legacy { targetMonths } payload
         // carries nothing forward — it degrades to zeros, by design.
-        if (data.emergencyFund) setEmergencyFund({
+        const normalisedEmergencyFund = data.emergencyFund ? {
           targetAmount: num(data.emergencyFund.targetAmount),
           currentAmount: num(data.emergencyFund.currentAmount),
           contributions: normaliseContributions(data.emergencyFund.contributions),
-        });
+        } : undefined;
+        if (normalisedEmergencyFund) setEmergencyFund(normalisedEmergencyFund);
         if (data.loans) setLoans(data.loans);
+
+        // Snapshot exactly what just landed in state, so the next push can
+        // tell "changed since the pull" from "still what the cloud said".
+        // Uses the *normalised* emergencyFund — the value actually set into
+        // React state — so a value that round-trips through normalisation
+        // without semantic change is never mistaken for "changed".
+        const pulledSections: Record<string, any> = {
+          portfolio: data.portfolio,
+          stocks: data.stocks,
+          income: data.income,
+          investment: data.investment,
+          goal: data.goal,
+          fire: data.fire,
+          netWorthData: data.netWorthData,
+          emergencyFund: normalisedEmergencyFund,
+          loans: data.loans,
+        };
+        for (const key of SYNCED_BLOB_KEYS) {
+          const value = pulledSections[key];
+          if (value !== undefined) {
+            lastSyncedSectionsRef.current[key] = JSON.stringify(value);
+          }
+        }
       }
 
       setLastSyncedAt(updatedAt ? new Date(updatedAt).toLocaleString() : new Date().toLocaleString());
@@ -213,12 +251,36 @@ const AppMain: React.FC = () => {
     setSyncStatus('syncing');
 
     try {
+      const currentSections: Record<string, any> = {
+        portfolio, stocks, income, investment, goal, fire, netWorthData, emergencyFund, loans,
+      };
+      // Drop any section whose JSON is unchanged from what was last pulled or
+      // pushed. This is the whole point: a push triggered by "add an expense"
+      // must not carry `loans`/`stocks` at all, or it silently overwrites
+      // whatever an external agent just wrote straight into the database.
+      const changedSections: Record<string, any> = {};
+      for (const key of SYNCED_BLOB_KEYS) {
+        const json = JSON.stringify(currentSections[key]);
+        if (lastSyncedSectionsRef.current[key] !== json) {
+          changedSections[key] = currentSections[key];
+        }
+      }
+
       const payload = {
-        expenses, portfolio, stocks, income, investment, goal, fire, netWorthData, emergencyFund, loans,
+        expenses,
+        ...changedSections,
         deletedExpenseIds,
         ...overrides
       };
       await pushToCloud(activeUserKey, payload);
+      // Only the sections that were actually part of this push get their ref
+      // updated — using the final payload value, so an override that replaced
+      // a section's value (rather than the closure's own state) is honoured.
+      for (const key of SYNCED_BLOB_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(payload, key)) {
+          lastSyncedSectionsRef.current[key] = JSON.stringify((payload as any)[key]);
+        }
+      }
       // Only drop the tombstone log once the server has accepted it, so a failed
       // or offline sync retries the deletion rather than losing it.
       const pushedDeletions: string[] = payload.deletedExpenseIds || [];

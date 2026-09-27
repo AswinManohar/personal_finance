@@ -236,12 +236,39 @@ describe('pushToCloud under load', () => {
   });
 });
 
+describe('pushToCloud — partial blob merge', () => {
+  it('merges a patch onto the existing blob, keeping the sections not passed this call', async () => {
+    tableRows('user_finances').push({
+      id: 'f1', user_key: USER,
+      data: { goal: { targetAmount: 500 }, fire: { currentAge: 40 } },
+    });
+
+    await pushToCloud(USER, { loans: [{ id: 'loan-1', principal: 1000 }] });
+
+    const blob = tableRows('user_finances')[0].data;
+    expect(blob.goal).toEqual({ targetAmount: 500 });
+    expect(blob.fire).toEqual({ currentAge: 40 });
+    expect(blob.loans).toEqual([{ id: 'loan-1', principal: 1000 }]);
+  });
+
+  it('a push with no changed blob sections never writes to user_finances', async () => {
+    tableRows('user_finances').push({ id: 'f1', user_key: USER, data: { goal: { targetAmount: 1 } } });
+
+    await pushToCloud(USER, { expenses: [expense('a')] });
+
+    expect(db.log.filter(l => l.table === 'user_finances' && (l.op === 'update' || l.op === 'insert'))).toHaveLength(0);
+  });
+});
+
 describe('pushToCloud failure ordering', () => {
   it('a failing finances blob write aborts the push before any expense write', async () => {
     db.failures.set('user_finances.update', 'RLS says no');
     tableRows('user_finances').push({ id: 'f1', user_key: USER });
 
-    await expect(pushToCloud(USER, { expenses: [expense('a')], deletedExpenseIds: ['z'] }))
+    // A blob section must be present for the finances write to happen at all
+    // under the merge-only-changed-sections behaviour — `expenses` alone
+    // never touches `user_finances`.
+    await expect(pushToCloud(USER, { expenses: [expense('a')], deletedExpenseIds: ['z'], goal: { targetAmount: 1 } }))
       .rejects.toBeTruthy();
 
     expect(db.log.filter(l => l.table === 'user_expenses')).toHaveLength(0);

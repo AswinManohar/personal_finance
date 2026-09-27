@@ -59,6 +59,7 @@ export const DataManagement: React.FC<DataManagementProps> = ({
   const [tokens, setTokens] = useState<any[]>([]);
   const [isGeneratingToken, setIsGeneratingToken] = useState(false);
   const [newTokenText, setNewTokenText] = useState<string | null>(null);
+  const [canEditLoansAndStocks, setCanEditLoansAndStocks] = useState(false);
 
   const activeUserKey = userId;
 
@@ -72,7 +73,9 @@ export const DataManagement: React.FC<DataManagementProps> = ({
     if (!activeUserKey) return;
     setIsGeneratingToken(true);
     try {
-      const token = await generateIntegrationToken(activeUserKey, "Life OS Integration");
+      const tokenName = canEditLoansAndStocks ? 'Hermes (loans & stocks)' : 'Life OS Integration';
+      const scope = canEditLoansAndStocks ? 'read_write' : 'read';
+      const token = await generateIntegrationToken(activeUserKey, tokenName, scope);
       setNewTokenText(token);
       const updatedTokens = await getIntegrationTokens(activeUserKey);
       setTokens(updatedTokens);
@@ -442,7 +445,7 @@ export const DataManagement: React.FC<DataManagementProps> = ({
           </div>
 
           <div className="px-5 py-4">
-            <div className="flex justify-between items-center gap-3 mb-4">
+            <div className="flex justify-between items-center gap-3 mb-3">
               <p className="text-body text-secondary">Active Tokens</p>
               <button
                 onClick={handleGenerateToken}
@@ -453,6 +456,16 @@ export const DataManagement: React.FC<DataManagementProps> = ({
                 {isGeneratingToken ? 'Generating…' : '+ Generate Token'}
               </button>
             </div>
+
+            <label className="mb-4 flex items-center gap-2 text-label text-secondary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={canEditLoansAndStocks}
+                onChange={e => setCanEditLoansAndStocks(e.target.checked)}
+                className="w-4 h-4 rounded accent-primary"
+              />
+              Can edit loans &amp; stocks
+            </label>
 
             {newTokenText && (
               <div className="mb-4 p-4 rounded-card bg-positive/10 border border-positive/20">
@@ -479,7 +492,14 @@ export const DataManagement: React.FC<DataManagementProps> = ({
                 {tokens.map(token => (
                   <Tile key={token.id}>
                     <span className="min-w-0">
-                      <span className="block text-body font-bold truncate">{token.token_name}</span>
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="block text-body font-bold truncate">{token.token_name}</span>
+                        {token.scope === 'read_write' && (
+                          <span className="flex-none px-1.5 py-0.5 rounded-field bg-tertiary/10 text-tertiary text-micro font-bold">
+                            can edit
+                          </span>
+                        )}
+                      </span>
                       <span className="block mt-0.5 text-micro text-secondary">
                         Created {new Date(token.created_at).toLocaleDateString()}
                       </span>

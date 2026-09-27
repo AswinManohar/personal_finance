@@ -189,37 +189,68 @@ const upsertExpenseRecords = async (records: Record<string, any>[]) => {
   return supabase.from('user_expenses').upsert(legacyRecords, { onConflict: 'id' });
 };
 
+// The blob sections a push can carry. Anything else in the payload (expenses,
+// deletedExpenseIds, or a stray key from an override) is handled elsewhere or
+// dropped — never merged into the `user_finances` blob.
+const BLOB_SECTION_KEYS = [
+  'portfolio', 'stocks', 'income', 'investment', 'goal', 'fire',
+  'netWorthData', 'emergencyFund', 'loans',
+] as const;
+
 /**
  * Pushes all local state to the cloud.
  * Expenses are saved ONLY to the 'user_expenses' table.
+ *
+ * The `user_finances` blob is merged, not overwritten: only the sections
+ * actually present in this call's payload are written, and they are merged
+ * onto whatever the row already holds. A caller that pushes only `loans`
+ * must not be able to clobber `goal`/`fire`/etc — those may have just been
+ * written by a different agent (e.g. Hermes, via an integration token)
+ * directly in the database, and this client's in-memory copy of them is
+ * stale the moment that happens.
  */
 export const pushToCloud = async (userKey: string, payload: any) => {
   if (!userKey) throw new Error("Missing Unique Sync ID");
 
   const now = new Date().toISOString();
-  const { expenses, income, deletedExpenseIds, ...restOfData } = payload;
+  const { expenses, deletedExpenseIds, ...rest } = payload;
+  const income = rest.income;
 
-  // Dual-save strategy: We forcefully include income in the main JSON blob 
-  // just in case the dedicated relational 'user_income' table encounters an RLS block.
-  const blobToSave = { ...restOfData, income: income || { salaryMe: 0, salaryPartner: 0 } };
-
-  // 1. Sync Primary Data Blob (user_finances)
-  try {
-    const { data: existing } = await supabase.from('user_finances').select('id').eq('user_key', userKey).limit(1);
-    if (existing && existing.length > 0) {
-      const { error } = await supabase.from('user_finances').update({ data: blobToSave, updated_at: now }).eq('user_key', userKey);
-      if (error) throw error;
-    } else {
-      const { error } = await supabase.from('user_finances').insert([{ user_key: userKey, data: blobToSave, updated_at: now }]);
-      if (error) throw error;
-    }
-  } catch (err) {
-    logError("pushMainData", err);
-    throw err;
+  // Only the sections actually passed this call go into the patch. `income`
+  // is included only when the caller actually passed it — forcing it in with
+  // `|| zeros` would wipe out income on every partial push that omits it.
+  const patch: Record<string, any> = {};
+  for (const key of BLOB_SECTION_KEYS) {
+    if (rest[key] !== undefined) patch[key] = rest[key];
   }
 
-  // 2. Sync Income
-  if (income) {
+  // 1. Sync Primary Data Blob (user_finances) — merge the patch onto whatever
+  // is already there. Skipped entirely when nothing changed, so a push that
+  // only carries expenses/deletions never touches this table at all.
+  if (Object.keys(patch).length > 0) {
+    try {
+      const { data: existing, error: readError } = await supabase.from('user_finances').select('id, data').eq('user_key', userKey).limit(1);
+      // A failed read must not look like "no row yet": merging the patch onto
+      // {} would write a blob holding only this push's sections, losing the
+      // rest. Throw, and the next sync retries with the same patch.
+      if (readError) throw readError;
+      const existingRow = existing?.[0];
+      const mergedData = { ...(existingRow?.data || {}), ...patch };
+      if (existingRow) {
+        const { error } = await supabase.from('user_finances').update({ data: mergedData, updated_at: now }).eq('user_key', userKey);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('user_finances').insert([{ user_key: userKey, data: mergedData, updated_at: now }]);
+        if (error) throw error;
+      }
+    } catch (err) {
+      logError("pushMainData", err);
+      throw err;
+    }
+  }
+
+  // 2. Sync Income — only when this call actually carries income.
+  if (income !== undefined) {
     try {
       const { data: existingIncome } = await supabase.from('user_income').select('id').eq('user_key', userKey).limit(1);
 
@@ -442,25 +473,39 @@ export const signOut = async () => {
   }
 };
 
-export const generateIntegrationToken = async (userKey: string, tokenName: string) => {
+export const generateIntegrationToken = async (userKey: string, tokenName: string, scope: 'read' | 'read_write' = 'read') => {
   if (!userKey) throw new Error("Sync ID missing");
   // The raw token is returned to the user once and never stored; only its hash
   // is persisted, so a leaked DB row cannot be replayed as a live credential.
   const rawToken = 'ff_live_' + newId().replace(/-/g, '');
   const tokenHash = await sha256Hex(rawToken);
-  const { error } = await supabase.from('integration_tokens').insert([{
+  const insertPayload: Record<string, any> = {
     user_key: userKey,
     token_name: tokenName,
     token_hash: tokenHash,
-  }]);
+  };
+  // `scope` is only sent when it's non-default. A plain insert with no scope
+  // column present must keep working pre-migration — the column defaults to
+  // 'read' server-side — so we never send it for the common case.
+  if (scope === 'read_write') insertPayload.scope = scope;
+  const { error } = await supabase.from('integration_tokens').insert([insertPayload]);
   if (error) throw error;
   return rawToken;
 };
 
 export const getIntegrationTokens = async (userKey: string) => {
   if (!userKey) return [];
-  const { data, error } = await supabase.from('integration_tokens').select('id, token_name, created_at').eq('user_key', userKey);
-  if (error) throw error;
+  const { data, error } = await supabase.from('integration_tokens').select('id, token_name, created_at, scope').eq('user_key', userKey);
+  if (error) {
+    // Pre-migration schema: `scope` does not exist yet. Fall back to the
+    // column list this file used before that migration.
+    if (isMissingColumnError(error)) {
+      const fallback = await supabase.from('integration_tokens').select('id, token_name, created_at').eq('user_key', userKey);
+      if (fallback.error) throw fallback.error;
+      return fallback.data || [];
+    }
+    throw error;
+  }
   return data || [];
 };
 
