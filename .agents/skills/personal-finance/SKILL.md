@@ -12,6 +12,7 @@ required_environment_variables:
     help: "Settings → Integrations → tick 'Can edit loans & stocks' → Generate Token"
     required_for: "every command; write commands need a read_write scoped token"
   - name: PF_API_BASE
+    optional: true  # pf.py defaults to the Railway URL; set only to point elsewhere
     prompt: "Cashflow API base URL (optional)"
     help: "Leave blank to use the default production URL"
     required_for: "pointing at a non-default deployment"
