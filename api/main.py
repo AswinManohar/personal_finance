@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from api.observability import configure_observability
-from api.routers import expenses, integrations, merchants, statements
+from api.routers import expenses, integration_finances, integrations, merchants, statements
 from dotenv import load_dotenv
 import os
 
@@ -39,9 +39,12 @@ app.add_middleware(
 app.include_router(expenses.router, prefix="/api")
 app.include_router(statements.router, prefix="/api")
 app.include_router(merchants.router, prefix="/api")
-# Read-only service-to-service feeds (e.g. Life OS). Registered before the SPA
-# catch-all below so /v1/* resolves to the API, not index.html.
+# Service-to-service feeds (e.g. Life OS, Hermes). integrations.router is
+# read-only; integration_finances.router adds read_write loan/stock edits.
+# Both are registered before the SPA catch-all below so /v1/* resolves to the
+# API, not index.html.
 app.include_router(integrations.router)
+app.include_router(integration_finances.router)
 
 # Health check route for Google Cloud Run Load Balancers
 @app.get("/health")

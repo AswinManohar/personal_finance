@@ -9,6 +9,9 @@ on-demand. Every endpoint:
   * is read-only (GET only — no create/update/delete here),
   * supports incremental sync via an opaque `since` cursor where applicable.
 
+Writes for loans and stocks — gated behind a `read_write` token — live in
+api/routers/integration_finances.py, not here. This module stays read-only.
+
 Recurring-expense semantics (documented for consumers):
   A recurring expense is stored as ONE row of state, not materialized per
   occurrence. The row carries `isRecurring`, `recurringFrequency`
@@ -155,6 +158,9 @@ def _shape_expense(row: dict) -> dict:
         # decided", and a consumer that flattened it to false would move every
         # undecided subscription onto the bills side.
         "isSubscription": row.get("is_subscription"),
+        # Runway (skill's emergency-fund math) treats non-essential spend as
+        # the first thing to cut, so it needs this alongside the amount.
+        "isEssential": bool(row.get("is_essential")),
         # NOTE: this used to be the full created_at timestamp; it is now the
         # bare YYYY-MM-DD calendar day the money was spent. created_at is
         # still emitted below for a consumer that wants the recorded instant.
@@ -189,7 +195,7 @@ def expenses_feed(
         # _shape_expense's created_at fallback fired for every row, and a
         # back-dated expense reached Life OS under the day it was typed in.
         .select("id, name, amount, category, vendor, is_recurring, recurring_frequency, "
-                "is_subscription, date, created_at, updated_at, deleted")
+                "is_subscription, is_essential, date, created_at, updated_at, deleted")
         .eq("user_key", user_key)
     )
     query = _apply_since(query, "updated_at", since_value)

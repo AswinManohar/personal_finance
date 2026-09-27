@@ -73,6 +73,7 @@ class IntegrationExpense(BaseModel):
     isSubscription: Optional[bool] = Field(
         default=None, description="For a recurring row: subscription (true) or bill (false); null when never decided"
     )
+    isEssential: bool = Field(default=False, description="Whether the expense is essential spend (used for runway calculations)")
     date: Optional[str] = Field(default=None, description="Calendar date the money was spent, YYYY-MM-DD")
     created_at: Optional[str] = Field(
         default=None, description="ISO 8601 instant the row was recorded; kept for consumers that want the timestamp, not just the day"
@@ -91,6 +92,28 @@ class ExpensesFeed(BaseModel):
     next_cursor: Optional[str] = Field(
         default=None, description="Opaque cursor to pass as ?since= on the next pull; null when caught up"
     )
+
+class FinancesSnapshot(BaseModel):
+    """Everything but expenses in the owner's finances blob, plus income.
+
+    Kept loose on purpose: `extra` fields the app might one day add to the
+    blob must never turn into a 500 here. Lists default to `[]`, objects to
+    `None`, income defaults to zeros — the same "absent means empty" contract
+    as the rest of the integration feeds.
+    """
+    model_config = ConfigDict(extra="allow")
+
+    loans: List[dict] = Field(default_factory=list)
+    stocks: List[dict] = Field(default_factory=list)
+    portfolio: List[dict] = Field(default_factory=list)
+    emergencyFund: Optional[dict] = None
+    goal: Optional[dict] = None
+    netWorthData: Optional[dict] = None
+    investment: Optional[dict] = None
+    fire: Optional[dict] = None
+    income: dict = Field(default_factory=dict)
+    updatedAt: Optional[str] = None
+
 
 class SavingsHistoryFeed(BaseModel):
     data: List[dict]

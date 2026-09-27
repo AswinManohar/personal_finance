@@ -165,7 +165,7 @@ def get_current_user_id(
     )
 
 
-# --- Service-to-service integration auth (read-only, e.g. Life OS) ---------
+# --- Service-to-service integration auth (Life OS, Hermes) ------------------
 
 # Integration tokens are accepted either as `Authorization: Bearer <token>` or as
 # the dedicated `X-Integration-Token` header. They are stored hashed at rest, so
@@ -179,16 +179,13 @@ def hash_integration_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
-def get_integration_user_key(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(integration_bearer),
-    integration_token: Optional[str] = Depends(integration_token_header),
-) -> str:
-    """
-    Validate a per-user integration token and return its owner's user_key.
+def _lookup_integration_token(credentials, integration_token) -> tuple:
+    """Resolve a raw integration token to (user_key, scope).
 
-    This grants read-only access scoped to a single user. Each household member
-    generates (and can revoke) their own token in Settings, so the allow-list is
-    simply "whoever holds a valid, un-revoked token."
+    `scope` is "read" or "read_write". A database that predates the scope
+    column (supabase/migrations/20260927_integration_token_scope.sql) reads as
+    "read" for every token, so shipping this before the migration can only
+    ever refuse a write, never grant one.
     """
     raw_token = integration_token
     if not raw_token and credentials and credentials.credentials:
@@ -209,14 +206,23 @@ def get_integration_user_key(
         )
 
     token_hash = hash_integration_token(raw_token)
-    try:
-        response = (
+
+    def _select(columns: str):
+        return (
             supabase.table("integration_tokens")
-            .select("user_key")
+            .select(columns)
             .eq("token_hash", token_hash)
             .limit(1)
             .execute()
         )
+
+    try:
+        try:
+            response = _select("user_key, scope")
+        except Exception as exc:
+            if "scope" not in str(exc):
+                raise
+            response = _select("user_key")
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Token validation failed: {exc}")
 
@@ -227,4 +233,40 @@ def get_integration_user_key(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    return response.data[0]["user_key"]
+    row = response.data[0]
+    scope = "read_write" if row.get("scope") == "read_write" else "read"
+    return row["user_key"], scope
+
+
+def get_integration_user_key(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(integration_bearer),
+    integration_token: Optional[str] = Depends(integration_token_header),
+) -> str:
+    """
+    Validate a per-user integration token and return its owner's user_key.
+
+    This grants read access scoped to a single user, whatever the token's
+    scope. Each household member generates (and can revoke) their own token in
+    Settings, so the allow-list is simply "whoever holds a valid, un-revoked
+    token."
+    """
+    user_key, _scope = _lookup_integration_token(credentials, integration_token)
+    return user_key
+
+
+def get_integration_writer_key(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(integration_bearer),
+    integration_token: Optional[str] = Depends(integration_token_header),
+) -> str:
+    """Like get_integration_user_key, but only for a token minted `read_write`.
+
+    A read token is a valid credential asking for something it was not given,
+    hence 403 rather than 401.
+    """
+    user_key, scope = _lookup_integration_token(credentials, integration_token)
+    if scope != "read_write":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This integration token is read-only; generate one that can edit loans & stocks",
+        )
+    return user_key

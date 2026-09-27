@@ -4,6 +4,12 @@ Read-only, service-to-service feeds that let Life OS mirror FinanceFlow data on 
 schedule and on demand. FinanceFlow stays the source of truth; Life OS keeps a
 derived rollup. These endpoints never write and never expose other users' data.
 
+Life OS's own token is (and should stay) read-only. A separate, scoped
+`read_write` token type also exists now, for an integration that is meant to
+edit loans and stocks — see `docs/DATABASE.md` (`integration_tokens.scope`)
+and `api/routers/integration_finances.py`. It is documented there, not here,
+because it is out of scope for Life OS.
+
 All endpoints are served by the main app (`api.main:app`) under `/v1/integrations/*`.
 
 ## 1. Authentication — per-user service token
@@ -13,8 +19,14 @@ Each household member generates a token in **Settings → API Integrations**
 Only its SHA-256 hash is stored (`integration_tokens.token_hash`), so a leaked DB
 row cannot be replayed. Tokens are revocable from the same screen.
 
-A token grants **read-only** access scoped to that one user. Write endpoints
-(`POST/PUT/DELETE /api/expenses`) do **not** accept integration tokens.
+A token grants access scoped to that one user, and defaults to **read-only**
+(`scope = 'read'`). Write endpoints under `/api/expenses` never accept
+integration tokens, read-only or otherwise. A token can instead be minted
+`read_write` from the same screen (a "Can edit loans & stocks" checkbox) — that
+scope only unlocks the loan/stock write routes in
+`api/routers/integration_finances.py`, and is checked by
+`get_integration_writer_key`. Life OS itself should always use a plain
+read-only token.
 
 Pass the token either way:
 

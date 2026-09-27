@@ -166,7 +166,11 @@ Insert and delete only; nothing updates a row.
 
 **`integration_tokens`** — stores a SHA-256 hex digest, never the token. The raw
 `ff_live_…` string is shown once at generation and never persisted, so a leaked
-row cannot be replayed.
+row cannot be replayed. `scope` (`supabase/migrations/20260927_integration_token_scope.sql`)
+is `'read'` or `'read_write'`, defaulting to `'read'`; only a `read_write` token
+may hit the loan/stock write routes in `api/routers/integration_finances.py`
+(`get_integration_writer_key`). A database that predates the column reads as
+`'read'` for every token — the lookup falls back to selecting without `scope`.
 
 ### Schema-change history
 
@@ -365,6 +369,20 @@ rows and propagated the delete onward to Life OS
 tombstone has not been pushed yet — deleted while offline. Upserting it would
 write `deleted: false` and resurrect the expense, so anything with a pending
 deletion is dropped from the upsert (`services/supabaseService.ts:176-180`).
+
+**A push only ever touches the sections that changed.** `pushToCloud` used to
+rewrite the whole `user_finances.data` blob from the app's in-memory state on
+every push — including sections nothing had touched. That silently undid an
+edit made by a second writer (e.g. an integration with a `read_write` token)
+between the app's last pull and its next push: the app's stale copy of
+`loans` would win. `pushToCloud` now reads the row's current `data`, merges in
+only the blob sections the caller actually passed, and writes `{...existing,
+...patch}`; a push with no changed sections skips the `user_finances` write
+entirely. `App.tsx` tracks each section's last-pulled/pushed JSON in a ref and
+drops unchanged sections before calling `pushToCloud`, so adding an expense
+never pushes `loans` or `stocks` unless they changed locally. The server side
+of a write, in `api/routers/integration_finances.py`, follows the same
+read-modify-write-one-section shape.
 
 **A failed read must never look like an empty table.** `pullFromCloud` throws on
 an expenses read error rather than returning `[]`, because `[]` would let the
