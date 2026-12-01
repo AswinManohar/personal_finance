@@ -2,10 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
   AlertCircle,
+  ArrowUp,
+  ArrowUpRight,
   Mail,
   RotateCcw,
-  Send,
-  Sparkles,
   User,
   Users,
 } from 'lucide-react';
@@ -17,15 +17,7 @@ import {
   type ChatTurn,
 } from '../services/chatService';
 import { newId } from '../utils/id';
-import {
-  Card,
-  FormError,
-  GhostButton,
-  Input,
-  Pill,
-  PrimaryButton,
-  ScreenTitle,
-} from './ui';
+import { FormError } from './ui';
 
 interface FinanceChatProps {
   isGuest: boolean;
@@ -41,11 +33,10 @@ interface ChatMessage {
 }
 
 const STARTER_PROMPTS = [
-  'How much did we spend this month?',
-  "Compare my spending vs my partner's in the last 30 days",
+  'Where are we overspending?',
+  "Compare my spending vs my wife's in the last 30 days",
+  'Which debt should we pay off first?',
   'What are our recurring bills and subscriptions?',
-  'What is our net worth and emergency fund runway?',
-  'How much did we spend on Food this month?',
 ] as const;
 
 export const FinanceChat: React.FC<FinanceChatProps> = ({ isGuest, onNavigate }) => {
@@ -134,32 +125,28 @@ export const FinanceChat: React.FC<FinanceChatProps> = ({ isGuest, onNavigate })
     !status.connected_owners.includes('partner') &&
     status.partner_expense_count === 0;
 
-  return (
-    <div className="flex flex-col gap-3 max-w-[820px] w-full mx-auto">
-      <div className="flex items-start justify-between gap-3">
-        <ScreenTitle
-          title="Ask Cashflow"
-          subtitle="Questions across your and your partner's expenses and full finances"
-        />
-        {messages.length > 0 && (
-          <GhostButton size="sm" onClick={handleReset} className="mt-2 flex-none">
-            <RotateCcw size={15} />
-            New chat
-          </GhostButton>
-        )}
-      </div>
+  if (isGuest) {
+    return (
+      <section data-screen-label="Chat" className="flex flex-col gap-5 pt-6">
+        <div className="flex flex-col gap-3">
+          <h1 className="text-[28px] font-medium tracking-[-0.035em] leading-[1.15] text-[#0B0B0C]">
+            Ask anything about your money.
+          </h1>
+          <p className="text-[14px] leading-[1.5] text-[#71717A]">
+            Answers use your expenses, net worth, debts and projection.
+          </p>
+        </div>
 
-      {isGuest ? (
-        <Card className="flex flex-col gap-3">
+        <div className="bg-white border border-[#EAEAE7] rounded-[14px] p-5 flex flex-col gap-3">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-field bg-[rgba(238,192,96,0.1)] text-tertiary flex items-center justify-center flex-none">
-              <AlertCircle size={20} />
+            <div className="w-9 h-9 rounded-[10px] bg-[#F0F0ED] text-[#0B0B0C] flex items-center justify-center flex-none">
+              <AlertCircle size={18} aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="text-body font-bold text-on-surface">
+              <p className="text-[14px] font-semibold text-[#0B0B0C]">
                 Sign in with Google required
               </p>
-              <p className="mt-1 text-body text-secondary">
+              <p className="mt-1 text-[13px] leading-[1.5] text-[#71717A]">
                 Guest mode keeps data in your browser only. Sign in with Google to query your
                 cloud household expenses, budgets, loans, and net worth with Ask Cashflow.
               </p>
@@ -168,165 +155,203 @@ export const FinanceChat: React.FC<FinanceChatProps> = ({ isGuest, onNavigate })
           <FormError>
             Signing in with Google is required to query cloud finances.
           </FormError>
-        </Card>
-      ) : (
-        <>
-          {status && (
-            <Card className="flex flex-wrap items-center justify-between gap-2 py-3.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-label text-secondary">
-                  <User size={14} className="text-primary" />
-                  <span>Me:</span>
-                  <strong className="text-on-surface tabular-nums">
-                    {status.me_expense_count}
-                  </strong>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section
+      data-screen-label="Chat"
+      className="flex flex-col flex-1 min-h-full"
+    >
+      <div className="flex flex-col gap-5 flex-1 pb-4">
+        {messages.length > 0 && (
+          <div className="flex items-center justify-between gap-2 pt-1">
+            {status ? (
+              <div className="flex items-center gap-2 text-[12px] text-[#71717A] tabular-nums">
+                <span className="inline-flex items-center gap-1">
+                  <User size={12} aria-hidden="true" />
+                  Me: <strong className="font-medium text-[#0B0B0C]">{status.me_expense_count}</strong>
                 </span>
-                <span className="text-outline" aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1.5 text-label text-secondary">
-                  <Users size={14} className="text-tertiary" />
-                  <span>Partner:</span>
-                  <strong className="text-on-surface tabular-nums">
-                    {status.partner_expense_count}
-                  </strong>
+                <span className="text-[#D4D4CE]" aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1">
+                  <Users size={12} aria-hidden="true" />
+                  Partner: <strong className="font-medium text-[#0B0B0C]">{status.partner_expense_count}</strong>
                 </span>
-                {!status.configured && (
-                  <Pill tone="negative">AI backend not configured</Pill>
-                )}
               </div>
+            ) : (
+              <span />
+            )}
+            <button
+              type="button"
+              onClick={handleReset}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] border border-[#EAEAE7] bg-white text-[12px] font-medium text-[#71717A] hover:text-[#0B0B0C] hover:bg-[#F5F5F3] cursor-pointer transition-colors"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              New chat
+            </button>
+          </div>
+        )}
 
-              <div className="flex flex-wrap items-center gap-2">
-                {status.pending_captures_count > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('expenses')}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[rgba(238,192,96,0.12)] text-tertiary text-label font-bold hover:bg-[rgba(238,192,96,0.2)] transition-colors cursor-pointer border-0"
-                  >
-                    <Mail size={13} />
-                    {status.pending_captures_count} pending capture
-                    {status.pending_captures_count === 1 ? '' : 's'} — Review
-                  </button>
-                )}
-                {showPartnerConnectHint && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('data')}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container-high text-secondary hover:text-on-surface text-label font-semibold transition-colors cursor-pointer border-0"
-                  >
-                    <Mail size={13} />
-                    Connect Partner&apos;s Gmail
-                  </button>
-                )}
-              </div>
-            </Card>
-          )}
+        {messages.length === 0 ? (
+          <>
+            <div className="flex flex-col gap-3 pt-6">
+              <h1 className="m-0 text-[28px] font-medium tracking-[-0.035em] leading-[1.15] text-[#0B0B0C]">
+                Ask anything about your money.
+              </h1>
+              <p className="m-0 text-[14px] leading-[1.5] text-[#71717A]">
+                Answers use your expenses, net worth, debts and projection.
+              </p>
 
-          {messages.length === 0 ? (
-            <Card className="flex flex-col gap-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-field bg-[rgba(193,193,255,0.1)] text-primary flex items-center justify-center flex-none">
-                  <Sparkles size={18} />
-                </div>
-                <div>
-                  <p className="text-body font-bold text-on-surface">
-                    Try asking about your household finances
-                  </p>
-                  <p className="text-label text-secondary">
-                    Answers are computed directly from your cloud ledger and snapshots.
-                  </p>
-                </div>
-              </div>
+              {status && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="inline-flex items-center gap-1.5 text-[12px] text-[#71717A] tabular-nums">
+                    <User size={13} className="text-[#71717A]" aria-hidden="true" />
+                    <span>
+                      Me: <strong className="font-medium text-[#0B0B0C]">{status.me_expense_count}</strong>
+                    </span>
+                    <span className="text-[#D4D4CE]" aria-hidden="true">·</span>
+                    <Users size={13} className="text-[#71717A]" aria-hidden="true" />
+                    <span>
+                      Partner: <strong className="font-medium text-[#0B0B0C]">{status.partner_expense_count}</strong>
+                    </span>
+                  </span>
 
-              <div className="flex flex-wrap gap-2">
-                {STARTER_PROMPTS.map(prompt => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    disabled={sending}
-                    onClick={() => {
-                      void sendMessage(prompt);
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-surface-container-high text-on-surface text-caption font-medium text-left hover:bg-surface-bright transition-colors cursor-pointer border border-outline-variant/20 disabled:opacity-50"
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-            </Card>
-          ) : (
-            <div className="flex flex-col gap-3" aria-live="polite">
-              {messages.map(msg =>
-                msg.role === 'user' ? (
-                  <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-card bg-primary/15 border border-primary/25 px-4 py-3 text-body text-on-surface whitespace-pre-wrap">
-                      {msg.content}
-                    </div>
-                  </div>
-                ) : (
-                  <div key={msg.id} className="flex justify-start">
-                    <div className="max-w-[92%] rounded-card bg-surface-container-low border border-outline-variant/15 px-4 py-3 flex flex-col gap-2.5">
-                      <div className="space-y-2 text-body text-on-surface leading-relaxed [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_strong]:font-bold [&_strong]:text-on-surface [&_code]:bg-surface-container-high [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_table]:w-full [&_th]:text-left [&_th]:pr-3 [&_td]:pr-3">
-                        <ReactMarkdown>{msg.content}</ReactMarkdown>
-                      </div>
-                      {((msg.toolsUsed && msg.toolsUsed.length > 0) || msg.dataAsOf) && (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-outline-variant/12">
-                          {msg.toolsUsed?.map(tool => (
-                            <Pill key={tool} tone="neutral">
-                              {tool}
-                            </Pill>
-                          ))}
-                          {msg.dataAsOf && (
-                            <span className="text-micro text-secondary tabular-nums ml-auto">
-                              Data as of {msg.dataAsOf}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ),
-              )}
+                  {!status.configured && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-[6px] bg-[rgba(220,38,38,0.08)] text-[#DC2626] text-[11px] font-medium">
+                      AI backend not configured
+                    </span>
+                  )}
 
-              {sending && (
-                <div className="flex justify-start">
-                  <div
-                    role="status"
-                    className="rounded-card bg-surface-container-low border border-outline-variant/15 px-4 py-3 text-caption text-secondary flex items-center gap-2"
-                  >
-                    <Sparkles size={15} className="text-primary animate-pulse" />
-                    Checking your finances…
-                  </div>
+                  {status.pending_captures_count > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('expenses')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F0F0ED] hover:bg-[#EAEAE7] text-[#0B0B0C] text-[12px] font-medium border-0 cursor-pointer transition-colors"
+                    >
+                      <Mail size={12} aria-hidden="true" />
+                      {status.pending_captures_count} pending capture
+                      {status.pending_captures_count === 1 ? '' : 's'}
+                    </button>
+                  )}
+
+                  {showPartnerConnectHint && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('data')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[#EAEAE7] hover:bg-[#F5F5F3] text-[#71717A] hover:text-[#0B0B0C] text-[12px] font-medium cursor-pointer transition-colors"
+                    >
+                      <Mail size={12} aria-hidden="true" />
+                      Connect Partner&apos;s Gmail
+                    </button>
+                  )}
                 </div>
               )}
-              <div ref={endRef} />
             </div>
-          )}
 
-          <Card className="flex flex-col gap-2.5">
-            <FormError>{error}</FormError>
-            <form onSubmit={handleSubmit} className="flex items-center gap-2">
-              <Input
-                type="text"
-                aria-label="Ask a question"
-                placeholder="Ask about spending, partner breakdown, net worth…"
-                value={draft}
-                onChange={e => setDraft(e.target.value)}
-                disabled={sending}
-                className="flex-1"
-              />
-              <PrimaryButton
-                type="submit"
-                size="md"
-                disabled={sending || !draft.trim()}
-                aria-label="Send question"
-                className="flex-none"
-              >
-                <Send size={16} />
-                {sending ? 'Sending…' : 'Send'}
-              </PrimaryButton>
-            </form>
-          </Card>
-        </>
-      )}
-    </div>
+            <div className="flex flex-col gap-2 mt-auto pt-4">
+              {STARTER_PROMPTS.map(prompt => (
+                <button
+                  key={prompt}
+                  type="button"
+                  disabled={sending}
+                  onClick={() => {
+                    void sendMessage(prompt);
+                  }}
+                  className="flex justify-between items-center gap-3 border border-[#EAEAE7] bg-white hover:bg-[#F5F5F3] rounded-[12px] px-4 py-3.5 text-[14px] text-[#0B0B0C] text-left cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  <span>{prompt}</span>
+                  <ArrowUpRight size={18} className="text-[#A1A1AA] flex-none" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-col gap-5" aria-live="polite">
+            {messages.map(msg =>
+              msg.role === 'user' ? (
+                <div key={msg.id} className="flex justify-end">
+                  <div className="max-w-[85%] bg-[#0B0B0C] text-[#FAFAF9] px-3.5 py-2.5 rounded-[14px_14px_4px_14px] text-[14px] leading-[1.55] whitespace-pre-wrap">
+                    {msg.content}
+                  </div>
+                </div>
+              ) : (
+                <div key={msg.id} className="flex justify-start">
+                  <div className="max-w-[92%] text-[#0B0B0C] py-0.5 flex flex-col gap-2">
+                    <div className="space-y-2 text-[14px] leading-[1.55] text-[#0B0B0C] [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_strong]:font-semibold [&_strong]:text-[#0B0B0C] [&_code]:bg-[#F0F0ED] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_code]:font-mono [&_code]:text-[12px] [&_table]:w-full [&_th]:text-left [&_th]:pr-3 [&_td]:pr-3">
+                      <ReactMarkdown>{msg.content}</ReactMarkdown>
+                    </div>
+                    {((msg.toolsUsed && msg.toolsUsed.length > 0) || msg.dataAsOf) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {msg.toolsUsed?.map(tool => (
+                          <span
+                            key={tool}
+                            className="inline-flex items-center px-2 py-0.5 rounded-[6px] bg-[#F0F0ED] text-[#71717A] font-mono text-[11px]"
+                          >
+                            {tool}
+                          </span>
+                        ))}
+                        {msg.dataAsOf && (
+                          <span className="font-mono text-[11px] text-[#A1A1AA] tabular-nums ml-auto">
+                            Data as of {msg.dataAsOf}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ),
+            )}
+
+            {sending && (
+              <div className="flex justify-start">
+                <div
+                  role="status"
+                  aria-label="Checking your finances"
+                  className="flex items-center gap-1 py-1"
+                >
+                  {[0, 1, 2].map(i => (
+                    <span
+                      key={i}
+                      aria-hidden="true"
+                      className="w-[6px] h-[6px] rounded-full bg-[#0B0B0C] animate-blink"
+                      style={{ animationDelay: `${i * 0.15}s` }}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+            <div ref={endRef} />
+          </div>
+        )}
+      </div>
+
+      <div className="sticky bottom-0 -mx-5 px-5 py-3 bg-gradient-to-b from-transparent via-[#FAFAF9] to-[#FAFAF9]">
+        {error && <FormError className="mb-2 px-1">{error}</FormError>}
+        <form
+          onSubmit={handleSubmit}
+          className="flex items-center gap-2 bg-white border border-[#E4E4E0] rounded-[14px] pl-4 pr-1.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+        >
+          <input
+            type="text"
+            aria-label="Ask a question"
+            placeholder="Ask Cashflow…"
+            value={draft}
+            onChange={e => setDraft(e.target.value)}
+            disabled={sending}
+            className="flex-1 min-w-0 h-9 border-0 p-0 bg-transparent outline-none focus:ring-0 focus:outline-none shadow-none text-[15px] text-[#0B0B0C] placeholder:text-[#A1A1AA]"
+          />
+          <button
+            type="submit"
+            disabled={sending || !draft.trim()}
+            aria-label="Send question"
+            className="w-9 h-9 flex-none border-0 rounded-[10px] bg-[#0B0B0C] text-[#FAFAF9] flex items-center justify-center cursor-pointer transition-opacity disabled:opacity-35 disabled:cursor-default"
+          >
+            <ArrowUp size={18} aria-hidden="true" />
+          </button>
+        </form>
+      </div>
+    </section>
   );
 };

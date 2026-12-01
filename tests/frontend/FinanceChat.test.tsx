@@ -41,12 +41,22 @@ describe('FinanceChat', () => {
     const user = userEvent.setup();
     render(<FinanceChat isGuest={false} onNavigate={vi.fn()} />);
 
+    expect(screen.getByText('Ask anything about your money.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Answers use your expenses, net worth, debts and projection.'),
+    ).toBeInTheDocument();
+
     const starter = await screen.findByRole('button', {
-      name: 'How much did we spend this month?',
+      name: 'Where are we overspending?',
     });
+    expect(
+      screen.getByRole('button', {
+        name: "Compare my spending vs my wife's in the last 30 days",
+      }),
+    ).toBeInTheDocument();
     await user.click(starter);
 
-    expect(askFinanceChat).toHaveBeenCalledWith('How much did we spend this month?', []);
+    expect(askFinanceChat).toHaveBeenCalledWith('Where are we overspending?', []);
 
     const strongFigure = await screen.findByText('€420.50');
     expect(strongFigure.tagName).toBe('STRONG');
@@ -87,7 +97,7 @@ describe('FinanceChat', () => {
 
     await user.click(screen.getByRole('button', { name: /new chat/i }));
     expect(
-      screen.getByRole('button', { name: 'How much did we spend this month?' }),
+      screen.getByRole('button', { name: 'Where are we overspending?' }),
     ).toBeInTheDocument();
   });
 

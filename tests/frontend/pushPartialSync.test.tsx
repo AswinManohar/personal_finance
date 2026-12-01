@@ -66,10 +66,12 @@ describe('push after adding an expense only', () => {
     await waitFor(() => expect(pushToCloud).toHaveBeenCalledTimes(1));
 
     await user.click(within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('button', { name: /expenses/i }));
+    await user.click(screen.getByRole('button', { name: /log expense/i }));
 
-    await user.type(screen.getAllByPlaceholderText('0.00')[0], '12');
-    await user.type(screen.getByPlaceholderText('e.g. Weekly Groceries'), 'Coffee');
-    await user.click(screen.getByRole('button', { name: 'Add Expense' }));
+    const sheet = screen.getByRole('dialog', { name: /log expense/i });
+    await user.type(within(sheet).getByPlaceholderText('0.00'), '12');
+    await user.type(within(sheet).getByPlaceholderText('Description'), 'Coffee');
+    await user.click(within(sheet).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(pushToCloud).toHaveBeenCalledTimes(2));
     const lastPushPayload = pushToCloud.mock.calls[1][1];

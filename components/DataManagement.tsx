@@ -1,15 +1,46 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
-  Download, Upload, CheckCircle, CheckCircle2, RefreshCw, AlertCircle,
-  LogOut, Copy, WifiOff, Mail, Link2, Trash2,
+  Download,
+  Upload,
+  CheckCircle,
+  CheckCircle2,
+  RefreshCw,
+  AlertCircle,
+  LogOut,
+  Copy,
+  WifiOff,
+  Mail,
+  Link2,
+  Trash2,
+  Cloud,
+  Database,
+  User,
+  Key,
 } from 'lucide-react';
 import {
-  Expense, ExpenseOwner, PortfolioAsset, Stock, ExpenseCategory, IncomeState, InvestmentState,
-  SavingsGoal, FIREState, NetWorthState, InvestmentFrequency, AssetType, EmergencyFundState, Loan
+  Expense,
+  ExpenseOwner,
+  PortfolioAsset,
+  Stock,
+  ExpenseCategory,
+  IncomeState,
+  InvestmentState,
+  SavingsGoal,
+  FIREState,
+  NetWorthState,
+  InvestmentFrequency,
+  AssetType,
+  EmergencyFundState,
+  Loan,
 } from '../types';
-import { 
-  pushToCloud, pullFromCloud, isNetworkError, 
-  generateIntegrationToken, getIntegrationTokens, revokeIntegrationToken 
+import {
+  pushToCloud,
+  pullFromCloud,
+  isNetworkError,
+  generateIntegrationToken,
+  getIntegrationTokens,
+  revokeIntegrationToken,
 } from '../services/supabaseService';
 import {
   disconnectGmail,
@@ -19,7 +50,23 @@ import {
   type GmailConnectionSummary,
 } from '../services/householdGmail';
 import {
-  Card, DangerButton, FieldLabel, GhostButton, IconBox, Pill, ScreenTitle, Tile,
+  authorize as authorizeNativeGmail,
+  isAuthorized as isNativeGmailAuthorized,
+  readConnectedEmail as readNativeGmailEmail,
+  revoke as revokeNativeGmail,
+} from '../services/gmailAuth';
+import {
+  pollSparkasse,
+  readSparkasseOwnerStatus,
+} from '../services/sparkasseCapture';
+import {
+  Card,
+  DangerButton,
+  FieldLabel,
+  GhostButton,
+  Pill,
+  ScreenTitle,
+  Tile,
 } from './ui';
 import { newId } from '../utils/id';
 import { normaliseContributions, num } from '../utils/finance';
@@ -54,15 +101,54 @@ interface DataManagementProps {
   onRetryPull?: () => void;
 }
 
+interface NativeGmailSlotState {
+  authorized: boolean;
+  email: string | null;
+  lastPolledAt: number;
+  pending: number;
+}
+
+const emptyNativeSlot = (): NativeGmailSlotState => ({
+  authorized: false,
+  email: null,
+  lastPolledAt: 0,
+  pending: 0,
+});
+
 export const DataManagement: React.FC<DataManagementProps> = ({
-  expenses, portfolio, stocks, income, investment, goal, fire, netWorthData, emergencyFund, loans,
-  userId, accountEmail, lastSyncedAt,
-  setExpenses, setPortfolio, setStocks, setIncome, setInvestment, setGoal, setFire, setNetWorthData, setEmergencyFund, setLoans,
-  onLogout, onRetryPull,
+  expenses,
+  portfolio,
+  stocks,
+  income,
+  investment,
+  goal,
+  fire,
+  netWorthData,
+  emergencyFund,
+  loans,
+  userId,
+  accountEmail,
+  lastSyncedAt,
+  setExpenses,
+  setPortfolio,
+  setStocks,
+  setIncome,
+  setInvestment,
+  setGoal,
+  setFire,
+  setNetWorthData,
+  setEmergencyFund,
+  setLoans,
+  onLogout,
+  onRetryPull,
 }) => {
+  const isNative = Capacitor.isNativePlatform();
   const [isCloudSyncing, setIsCloudSyncing] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error' | 'info' | 'offline'; text: string } | null>(null);
-  
+  const [statusMsg, setStatusMsg] = useState<{
+    type: 'success' | 'error' | 'info' | 'offline';
+    text: string;
+  } | null>(null);
+
   const [tokens, setTokens] = useState<any[]>([]);
   const [isGeneratingToken, setIsGeneratingToken] = useState(false);
   const [newTokenText, setNewTokenText] = useState<string | null>(null);
@@ -70,31 +156,122 @@ export const DataManagement: React.FC<DataManagementProps> = ({
 
   const [gmailConfigured, setGmailConfigured] = useState<boolean | null>(null);
   const [gmailConnections, setGmailConnections] = useState<GmailConnectionSummary[]>([]);
+  const [nativeGmail, setNativeGmail] = useState<Record<ExpenseOwner, NativeGmailSlotState>>({
+    me: emptyNativeSlot(),
+    partner: emptyNativeSlot(),
+  });
   const [gmailBusyOwner, setGmailBusyOwner] = useState<ExpenseOwner | null>(null);
   const [copiedOwner, setCopiedOwner] = useState<ExpenseOwner | null>(null);
   const [gmailError, setGmailError] = useState<string | null>(null);
 
   const activeUserKey = userId;
 
-  React.useEffect(() => {
-    if (!activeUserKey) return;
+  const refreshNativeGmailState = useCallback(async () => {
+    const [meAuth, partnerAuth] = await Promise.all([
+      isNativeGmailAuthorized('me'),
+      isNativeGmailAuthorized('partner'),
+    ]);
+    const meStatus = readSparkasseOwnerStatus('me');
+    const partnerStatus = readSparkasseOwnerStatus('partner');
+    setNativeGmail({
+      me: {
+        authorized: meAuth,
+        email: meAuth ? readNativeGmailEmail('me') : null,
+        lastPolledAt: meStatus.lastPolledAt,
+        pending: meStatus.pending,
+      },
+      partner: {
+        authorized: partnerAuth,
+        email: partnerAuth ? readNativeGmailEmail('partner') : null,
+        lastPolledAt: partnerStatus.lastPolledAt,
+        pending: partnerStatus.pending,
+      },
+    });
+  }, []);
+
+  useEffect(() => {
     let active = true;
+    if (isNative) {
+      void refreshNativeGmailState();
+    }
+    if (!activeUserKey) return () => { active = false; };
+
     getIntegrationTokens(activeUserKey)
       .then(data => {
         if (active) setTokens(data);
       })
       .catch(console.error);
-    getGmailConnections()
-      .then(res => {
-        if (!active) return;
-        setGmailConfigured(res.configured);
-        setGmailConnections(res.connections);
-      })
-      .catch(() => {});
+
+    if (!isNative) {
+      getGmailConnections()
+        .then(res => {
+          if (!active) return;
+          setGmailConfigured(res.configured);
+          setGmailConnections(res.connections);
+        })
+        .catch(() => {});
+    }
+
     return () => {
       active = false;
     };
-  }, [activeUserKey]);
+  }, [activeUserKey, isNative, refreshNativeGmailState]);
+
+  const handleConnectNativeGmail = async (owner: ExpenseOwner) => {
+    setGmailBusyOwner(owner);
+    setGmailError(null);
+    try {
+      const ok = await authorizeNativeGmail(owner);
+      if (!ok) {
+        setGmailError('Gmail authorization was cancelled or failed.');
+        return;
+      }
+      await refreshNativeGmailState();
+      setStatusMsg({
+        type: 'success',
+        text: owner === 'partner' ? "Connected Wife's Gmail." : 'Connected your Gmail.',
+      });
+    } catch (e: unknown) {
+      setGmailError(e instanceof Error ? e.message : 'Failed to connect Gmail.');
+    } finally {
+      setGmailBusyOwner(null);
+    }
+  };
+
+  const handleSyncNativeGmail = async (owner: ExpenseOwner) => {
+    setGmailBusyOwner(owner);
+    setGmailError(null);
+    try {
+      const pending = await pollSparkasse(owner);
+      await refreshNativeGmailState();
+      const count = pending.filter(item => (item.owner ?? 'me') === owner).length;
+      setStatusMsg({
+        type: 'success',
+        text: `Synced Gmail — ${count} pending capture${count === 1 ? '' : 's'}.`,
+      });
+    } catch (e: unknown) {
+      setGmailError(e instanceof Error ? e.message : 'Gmail sync failed.');
+    } finally {
+      setGmailBusyOwner(null);
+    }
+  };
+
+  const handleDisconnectNativeGmail = async (owner: ExpenseOwner) => {
+    setGmailBusyOwner(owner);
+    setGmailError(null);
+    try {
+      await revokeNativeGmail(owner);
+      await refreshNativeGmailState();
+      setStatusMsg({
+        type: 'success',
+        text: owner === 'partner' ? "Disconnected Wife's Gmail." : 'Disconnected your Gmail.',
+      });
+    } catch (e: unknown) {
+      setGmailError(e instanceof Error ? e.message : 'Failed to disconnect Gmail.');
+    } finally {
+      setGmailBusyOwner(null);
+    }
+  };
 
   const handleConnectGmail = async (owner: ExpenseOwner) => {
     setGmailBusyOwner(owner);
@@ -199,7 +376,18 @@ export const DataManagement: React.FC<DataManagementProps> = ({
     setIsCloudSyncing(true);
     setStatusMsg(null);
 
-    const payload = { expenses, portfolio, stocks, income, investment, goal, fire, netWorthData, emergencyFund, loans };
+    const payload = {
+      expenses,
+      portfolio,
+      stocks,
+      income,
+      investment,
+      goal,
+      fire,
+      netWorthData,
+      emergencyFund,
+      loans,
+    };
 
     try {
       await pushToCloud(activeUserKey, payload);
@@ -207,9 +395,15 @@ export const DataManagement: React.FC<DataManagementProps> = ({
       setTimeout(() => setStatusMsg(null), 3000);
     } catch (error: any) {
       if (isNetworkError(error)) {
-        setStatusMsg({ type: 'offline', text: 'Cloud unreachable. Check network or firewall settings.' });
+        setStatusMsg({
+          type: 'offline',
+          text: 'Cloud unreachable. Check network or firewall settings.',
+        });
       } else {
-        setStatusMsg({ type: 'error', text: typeof error === 'object' ? error.message : String(error) });
+        setStatusMsg({
+          type: 'error',
+          text: typeof error === 'object' ? error.message : String(error),
+        });
       }
     } finally {
       setIsCloudSyncing(false);
@@ -232,22 +426,28 @@ export const DataManagement: React.FC<DataManagementProps> = ({
       if (data.goal) setGoal(data.goal);
       if (data.fire) setFire(data.fire);
       if (data.netWorthData) setNetWorthData(data.netWorthData);
-      // Normalised on the way in so the state matches its declared shape. Not
-      // migration: legacy { targetMonths } payloads degrade to zeros.
-      if (data.emergencyFund) setEmergencyFund({
-        targetAmount: num(data.emergencyFund.targetAmount),
-        currentAmount: num(data.emergencyFund.currentAmount),
-        contributions: normaliseContributions(data.emergencyFund.contributions),
-      });
+      if (data.emergencyFund) {
+        setEmergencyFund({
+          targetAmount: num(data.emergencyFund.targetAmount),
+          currentAmount: num(data.emergencyFund.currentAmount),
+          contributions: normaliseContributions(data.emergencyFund.contributions),
+        });
+      }
       if (data.loans) setLoans(data.loans);
 
       setStatusMsg({ type: 'success', text: 'Data restored from cloud!' });
       setTimeout(() => setStatusMsg(null), 3000);
     } catch (error: any) {
       if (isNetworkError(error)) {
-        setStatusMsg({ type: 'offline', text: 'Could not connect to server. Restored from local only.' });
+        setStatusMsg({
+          type: 'offline',
+          text: 'Could not connect to server. Restored from local only.',
+        });
       } else {
-        setStatusMsg({ type: 'error', text: typeof error === 'object' ? error.message : String(error) });
+        setStatusMsg({
+          type: 'error',
+          text: typeof error === 'object' ? error.message : String(error),
+        });
       }
     } finally {
       setIsCloudSyncing(false);
@@ -255,9 +455,6 @@ export const DataManagement: React.FC<DataManagementProps> = ({
   };
 
   const exportCSV = async (type: 'expenses' | 'portfolio' | 'stocks') => {
-    // saveTextFile, not a blob: URL — a Capacitor WebView registers no
-    // DownloadListener and refuses blob: navigations, so the old helper made
-    // these buttons do nothing at all on the phone.
     const downloadCSV = async (content: string, filename: string) => {
       try {
         await saveTextFile(filename, content);
@@ -268,40 +465,42 @@ export const DataManagement: React.FC<DataManagementProps> = ({
 
     if (type === 'expenses') {
       const headers = ['Name,Category,Amount,Recurring'];
-      const rows = expenses.map((e) => `"${e.name}","${e.category}",${e.amount},${e.isRecurring}`);
+      const rows = expenses.map(e => `"${e.name}","${e.category}",${e.amount},${e.isRecurring}`);
       await downloadCSV([headers, ...rows].join('\n'), 'expenses.csv');
     } else if (type === 'portfolio') {
-      const headers = ['Name,Type,Current Value,Monthly Investment,Return %,TER %,Tax Rate %,Frequency'];
+      const headers = [
+        'Name,Type,Current Value,Monthly Investment,Return %,TER %,Tax Rate %,Frequency',
+      ];
       const rows = portfolio.map(
-        (p) =>
-          `"${p.name}","${p.type}",${p.currentValue},${p.monthlyInvestment},${p.expectedReturn},${p.expenseRatio},${p.taxRate},"${p.frequency}"`
+        p =>
+          `"${p.name}","${p.type}",${p.currentValue},${p.monthlyInvestment},${p.expectedReturn},${p.expenseRatio},${p.taxRate},"${p.frequency}"`,
       );
       await downloadCSV([headers, ...rows].join('\n'), 'portfolio.csv');
     } else if (type === 'stocks') {
       const headers = ['Symbol,Quantity,Buy Price,Frequency'];
-      const rows = stocks.map((s) => `"${s.symbol}",${s.quantity},${s.buyPrice},"${s.frequency}"`);
+      const rows = stocks.map(s => `"${s.symbol}",${s.quantity},${s.buyPrice},"${s.frequency}"`);
       await downloadCSV([headers, ...rows].join('\n'), 'stocks.csv');
     }
   };
 
-  const handleImport = (e: React.ChangeEvent<HTMLInputElement>, type: 'expenses' | 'portfolio' | 'stocks') => {
+  const handleImport = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    type: 'expenses' | 'portfolio' | 'stocks',
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    // An unreadable file used to return silently, leaving the Import button
-    // looking like it had worked.
-    reader.onerror = () =>
-      setStatusMsg({ type: 'error', text: `Could not read ${file.name}.` });
-    reader.onload = (event) => {
+    reader.onerror = () => setStatusMsg({ type: 'error', text: `Could not read ${file.name}.` });
+    reader.onload = event => {
       const text = event.target?.result as string;
       if (!text) {
         setStatusMsg({ type: 'error', text: `${file.name} is empty.` });
         return;
       }
       const lines = text.split('\n');
-      const dataRows = lines.slice(1).filter((line) => line.trim() !== '');
+      const dataRows = lines.slice(1).filter(line => line.trim() !== '');
       if (type === 'expenses') {
-        const parsed: Expense[] = dataRows.map((row) => {
+        const parsed: Expense[] = dataRows.map(row => {
           const parts = row.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || [];
           return {
             id: newId(),
@@ -314,7 +513,7 @@ export const DataManagement: React.FC<DataManagementProps> = ({
         });
         setExpenses(parsed);
       } else if (type === 'portfolio') {
-        const parsed: PortfolioAsset[] = dataRows.map((row) => {
+        const parsed: PortfolioAsset[] = dataRows.map(row => {
           const parts = row.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || [];
           return {
             id: newId(),
@@ -330,7 +529,7 @@ export const DataManagement: React.FC<DataManagementProps> = ({
         });
         setPortfolio(parsed);
       } else if (type === 'stocks') {
-        const parsed: Stock[] = dataRows.map((row) => {
+        const parsed: Stock[] = dataRows.map(row => {
           const parts = row.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || [];
           return {
             id: newId(),
@@ -348,17 +547,18 @@ export const DataManagement: React.FC<DataManagementProps> = ({
     e.target.value = '';
   };
 
-
   const csvSets = [
     { key: 'expenses' as const, name: 'Expenses', count: `${expenses.length} records` },
     { key: 'portfolio' as const, name: 'Portfolio', count: `${portfolio.length} funds` },
     { key: 'stocks' as const, name: 'Stocks', count: `${stocks.length} holdings` },
   ];
 
+  const showGmailSection = isNative || Boolean(userId);
+
   return (
-    <div className="flex flex-col gap-3 max-w-[720px] w-full mx-auto">
+    <div className="flex flex-col gap-3 w-full">
       <ScreenTitle
-        title="Data Management"
+        title="Data & Gmail Sync"
         subtitle={
           userId
             ? 'Signed in with Google — cloud backup enabled.'
@@ -368,42 +568,45 @@ export const DataManagement: React.FC<DataManagementProps> = ({
 
       {statusMsg && (
         <div
-          className={`p-4 rounded-card text-body flex items-center justify-between gap-3 border ${
+          className={`p-3.5 rounded-[14px] text-[13px] flex items-center justify-between gap-3 border ${
             statusMsg.type === 'success'
-              ? 'bg-positive/10 text-positive border-positive/20'
+              ? 'bg-[rgba(31,138,76,0.08)] text-[#1F8A4C] border-[rgba(31,138,76,0.2)]'
               : statusMsg.type === 'offline'
-              ? 'bg-tertiary/10 text-tertiary border-tertiary/20'
-              : 'bg-negative/10 text-negative border-negative/20'
+              ? 'bg-[#F5F5F3] text-[#71717A] border-[#E4E4E0]'
+              : 'bg-[rgba(220,38,38,0.06)] text-[#DC2626] border-[rgba(220,38,38,0.2)]'
           }`}
         >
-          <span className="flex items-center gap-3 min-w-0">
+          <span className="flex items-center gap-2.5 min-w-0">
             {statusMsg.type === 'success' ? (
-              <CheckCircle size={18} className="flex-none" />
+              <CheckCircle size={17} className="flex-none" aria-hidden="true" />
             ) : statusMsg.type === 'offline' ? (
-              <WifiOff size={18} className="flex-none" />
+              <WifiOff size={17} className="flex-none" aria-hidden="true" />
             ) : (
-              <AlertCircle size={18} className="flex-none" />
+              <AlertCircle size={17} className="flex-none" aria-hidden="true" />
             )}
-            {statusMsg.text}
+            <span>{statusMsg.text}</span>
           </span>
           {statusMsg.type === 'offline' && onRetryPull && (
             <button
+              type="button"
               onClick={onRetryPull}
-              className="flex items-center gap-1 font-bold flex-none hover:text-on-surface transition-colors"
+              className="flex items-center gap-1 font-semibold flex-none text-[#0B0B0C] hover:opacity-75 transition-opacity border-0 bg-transparent cursor-pointer"
             >
-              <RefreshCw size={14} /> Retry
+              <RefreshCw size={14} aria-hidden="true" /> Retry
             </button>
           )}
         </div>
       )}
 
       {/* ── Cloud sync ── */}
-      <Card flush className={activeUserKey ? '' : 'opacity-60'}>
-        <div className="px-5 py-4 border-b border-outline-variant/12 flex items-center gap-3">
-          <IconBox icon="cloud" tone={activeUserKey ? 'primary' : 'neutral'} />
+      <Card flush className={activeUserKey ? '' : 'opacity-65'}>
+        <div className="px-4 py-3.5 border-b border-[#EAEAE7] flex items-center gap-3">
+          <div className="w-9 h-9 rounded-[10px] bg-[#F0F0ED] text-[#0B0B0C] flex items-center justify-center flex-none">
+            <Cloud size={18} aria-hidden="true" />
+          </div>
           <div className="flex-1 min-w-0">
-            <p className="text-body font-bold">Cloud Sync</p>
-            <p className="mt-0.5 text-label text-secondary truncate">
+            <p className="text-[14px] font-semibold text-[#0B0B0C]">Cloud Sync</p>
+            <p className="mt-0.5 text-[12px] text-[#71717A] truncate">
               {activeUserKey
                 ? lastSyncedAt
                   ? `Last synced: ${lastSyncedAt}`
@@ -413,199 +616,306 @@ export const DataManagement: React.FC<DataManagementProps> = ({
           </div>
           {activeUserKey && (
             <span className="flex items-center gap-1.5 flex-none">
-              <span className="w-2 h-2 rounded-full bg-positive" />
-              <span className="text-label font-bold text-positive">Active</span>
+              <span className="w-2 h-2 rounded-full bg-[#1F8A4C]" />
+              <span className="text-[11px] font-semibold text-[#1F8A4C]">Active</span>
             </span>
           )}
         </div>
 
         {activeUserKey ? (
-          // Sync runs by itself: on sign-in, whenever the app comes back to the
-          // foreground, and after every change. This is a manual nudge for
-          // impatience, not a step anyone has to remember — the old separate
-          // Push and Pull buttons made an automatic process look like a chore.
-          <div className="px-5 py-3 flex items-center justify-between gap-3">
+          <div className="px-4 py-3 flex items-center justify-between gap-3">
             <span className="flex items-center gap-3 min-w-0">
-              <RefreshCw size={18} className="text-secondary flex-none" />
+              <RefreshCw size={16} className="text-[#71717A] flex-none" aria-hidden="true" />
               <span className="min-w-0">
-                <span className="block text-body font-semibold">Sync now</span>
-                <span className="block mt-0.5 text-label text-secondary">
+                <span className="block text-[13px] font-medium text-[#0B0B0C]">Sync now</span>
+                <span className="block mt-0.5 text-[12px] text-[#71717A]">
                   Runs automatically — this just does it sooner
                 </span>
               </span>
             </span>
-            <GhostButton onClick={handleSyncNow} disabled={isCloudSyncing}>
-              {isCloudSyncing ? <RefreshCw size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+            <GhostButton size="sm" onClick={handleSyncNow} disabled={isCloudSyncing}>
+              <RefreshCw size={14} className={isCloudSyncing ? 'animate-spin' : ''} aria-hidden="true" />
               Sync
             </GhostButton>
           </div>
         ) : (
-          <p className="px-5 py-4 text-body text-secondary">
+          <p className="px-4 py-3.5 text-[13px] text-[#71717A]">
             Sign in with Google on the login screen to enable cloud backup.
           </p>
         )}
       </Card>
 
-      {userId && (
+      {showGmailSection && (
         <Card flush>
-          <div className="px-5 py-4 border-b border-outline-variant/12 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-field flex items-center justify-center flex-none bg-[rgba(193,193,255,0.1)] text-primary">
-              <Mail size={20} />
+          <div className="px-4 py-3.5 border-b border-[#EAEAE7] flex items-center gap-3">
+            <div className="w-9 h-9 rounded-[10px] bg-[#F0F0ED] text-[#0B0B0C] flex items-center justify-center flex-none">
+              <Mail size={18} aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="text-body font-bold">Connected Gmail Inboxes</p>
-              <p className="mt-0.5 text-label text-secondary">
+              <p className="text-[14px] font-semibold text-[#0B0B0C]">Connected Gmail Inboxes</p>
+              <p className="mt-0.5 text-[12px] text-[#71717A]">
                 Sync Sparkasse Kontowecker alerts for you and your partner
               </p>
             </div>
           </div>
 
-          {gmailConfigured === false && (
-            <div className="px-5 py-3 border-b border-outline-variant/[.08] bg-tertiary/10 text-tertiary text-label flex items-start gap-2">
-              <AlertCircle size={15} className="flex-none mt-0.5" />
+          {!isNative && gmailConfigured === false && (
+            <div className="px-4 py-3 border-b border-[#F0F0ED] bg-[#F5F5F3] text-[#71717A] text-[12px] flex items-start gap-2">
+              <AlertCircle size={15} className="flex-none mt-0.5 text-[#0B0B0C]" aria-hidden="true" />
               <span>
                 Backend Gmail OAuth is not configured. Set{' '}
-                <code className="font-mono">GOOGLE_OAUTH_CLIENT_ID</code>,{' '}
-                <code className="font-mono">GOOGLE_OAUTH_CLIENT_SECRET</code>,{' '}
-                <code className="font-mono">GOOGLE_OAUTH_REDIRECT_URI</code>, and{' '}
-                <code className="font-mono">GMAIL_TOKEN_ENCRYPTION_KEY</code>.
+                <code className="font-mono text-[#0B0B0C]">GOOGLE_OAUTH_CLIENT_ID</code>,{' '}
+                <code className="font-mono text-[#0B0B0C]">GOOGLE_OAUTH_CLIENT_SECRET</code>,{' '}
+                <code className="font-mono text-[#0B0B0C]">GOOGLE_OAUTH_REDIRECT_URI</code>, and{' '}
+                <code className="font-mono text-[#0B0B0C]">GMAIL_TOKEN_ENCRYPTION_KEY</code>.
               </span>
             </div>
           )}
 
           {gmailError && (
-            <div className="px-5 py-3 border-b border-outline-variant/[.08] bg-negative/10 text-negative text-label flex items-center gap-2">
-              <AlertCircle size={15} className="flex-none" />
+            <div
+              role="alert"
+              className="px-4 py-3 border-b border-[#F0F0ED] bg-[rgba(220,38,38,0.06)] text-[#DC2626] text-[12px] flex items-center gap-2"
+            >
+              <AlertCircle size={15} className="flex-none" aria-hidden="true" />
               <span>{gmailError}</span>
             </div>
           )}
 
-          {(
-            [
-              { owner: 'me' as ExpenseOwner, label: 'My Gmail', copyLabel: 'Copy connect link' },
-              { owner: 'partner' as ExpenseOwner, label: "Partner's Gmail", copyLabel: 'Copy link for partner' },
-            ] as const
-          ).map((slot, idx) => {
-            const conn = gmailConnections.find(c => c.owner === slot.owner) ?? null;
-            const busy = gmailBusyOwner === slot.owner;
-            const disabled = busy || gmailConfigured === false;
-            return (
-              <div
-                key={slot.owner}
-                className={`px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                  idx === 0 ? 'border-b border-outline-variant/[.08]' : ''
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="text-body font-semibold">{slot.label}</p>
-                    <Pill tone={conn ? 'positive' : 'neutral'}>
-                      {conn ? 'Connected' : 'Not connected'}
-                    </Pill>
-                  </div>
-                  {conn ? (
-                    <p className="mt-0.5 text-label text-secondary truncate">
-                      {conn.email} ·{' '}
-                      {conn.last_polled_at
-                        ? `Last synced ${new Date(conn.last_polled_at).toLocaleString()}`
-                        : 'Never synced'}
-                    </p>
-                  ) : (
-                    <p className="mt-0.5 text-label text-secondary">
-                      {slot.owner === 'partner'
-                        ? 'Connect directly or copy a 10-minute link for her device'
-                        : 'Authorize read-only access to Sparkasse alerts'}
-                    </p>
-                  )}
-                </div>
+          {isNative
+            ? (
+                [
+                  { owner: 'me' as ExpenseOwner, label: 'My Gmail (Mobile)' },
+                  { owner: 'partner' as ExpenseOwner, label: "Wife's Gmail (Mobile)" },
+                ] as const
+              ).map((slot, idx) => {
+                const state = nativeGmail[slot.owner];
+                const busy = gmailBusyOwner === slot.owner;
+                return (
+                  <div
+                    key={slot.owner}
+                    data-testid={`native-gmail-slot-${slot.owner}`}
+                    className={`px-4 py-3.5 flex flex-col gap-3 ${
+                      idx === 0 ? 'border-b border-[#F0F0ED]' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="text-[13px] font-semibold text-[#0B0B0C]">{slot.label}</p>
+                        <Pill tone={state.authorized ? 'positive' : 'neutral'}>
+                          {state.authorized ? 'Connected' : 'Not connected'}
+                        </Pill>
+                      </div>
+                      {state.authorized ? (
+                        <p className="mt-1 text-[12px] text-[#71717A] truncate">
+                          {state.email ?? 'Connected Gmail account'}
+                          {state.lastPolledAt > 0
+                            ? ` · Last synced ${new Date(state.lastPolledAt).toLocaleString()}`
+                            : ''}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[12px] text-[#71717A]">
+                          {slot.owner === 'partner'
+                            ? "Select your wife's Google account to capture her Sparkasse alerts"
+                            : 'Authorize read-only access to your Sparkasse alerts'}
+                        </p>
+                      )}
+                    </div>
 
-                <div className="flex flex-wrap gap-2 flex-none">
-                  {conn ? (
-                    <>
-                      <GhostButton
-                        size="sm"
-                        onClick={() => { void handleSyncGmailOwner(slot.owner); }}
-                        disabled={busy}
-                      >
-                        <RefreshCw size={14} className={busy ? 'animate-spin' : ''} />
-                        Sync now
-                      </GhostButton>
-                      <button
-                        type="button"
-                        onClick={() => { void handleDisconnectGmail(slot.owner); }}
-                        disabled={busy}
-                        className="h-10 px-3 rounded-field text-caption font-semibold text-negative hover:bg-negative/10 transition-colors inline-flex items-center gap-1.5 border-0 bg-transparent cursor-pointer disabled:opacity-50"
-                      >
-                        <Trash2 size={14} />
-                        Disconnect
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <GhostButton
-                        size="sm"
-                        onClick={() => { void handleConnectGmail(slot.owner); }}
-                        disabled={disabled}
-                      >
-                        <Link2 size={14} />
-                        Connect Gmail
-                      </GhostButton>
-                      <GhostButton
-                        size="sm"
-                        onClick={() => { void handleCopyGmailLink(slot.owner); }}
-                        disabled={disabled}
-                      >
-                        {copiedOwner === slot.owner ? (
-                          <>
-                            <CheckCircle2 size={14} className="text-positive" />
-                            Copied!
-                          </>
-                        ) : (
-                          <>
-                            <Copy size={14} />
-                            {slot.copyLabel}
-                          </>
-                        )}
-                      </GhostButton>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                    <div className="flex flex-wrap gap-2">
+                      {state.authorized ? (
+                        <>
+                          <GhostButton
+                            size="sm"
+                            onClick={() => {
+                              void handleSyncNativeGmail(slot.owner);
+                            }}
+                            disabled={busy}
+                          >
+                            <RefreshCw
+                              size={14}
+                              className={busy ? 'animate-spin' : ''}
+                              aria-hidden="true"
+                            />
+                            Sync now
+                          </GhostButton>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleDisconnectNativeGmail(slot.owner);
+                            }}
+                            disabled={busy}
+                            className="h-10 px-3 rounded-[10px] text-[12px] font-semibold text-[#DC2626] hover:bg-[rgba(220,38,38,0.08)] transition-colors inline-flex items-center gap-1.5 border-0 bg-transparent cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
+                            Disconnect
+                          </button>
+                        </>
+                      ) : (
+                        <GhostButton
+                          size="sm"
+                          onClick={() => {
+                            void handleConnectNativeGmail(slot.owner);
+                          }}
+                          disabled={busy}
+                        >
+                          <Link2 size={14} aria-hidden="true" />
+                          Connect
+                        </GhostButton>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            : (
+                [
+                  { owner: 'me' as ExpenseOwner, label: 'My Gmail', copyLabel: 'Copy connect link' },
+                  {
+                    owner: 'partner' as ExpenseOwner,
+                    label: "Partner's Gmail",
+                    copyLabel: 'Copy link for partner',
+                  },
+                ] as const
+              ).map((slot, idx) => {
+                const conn = gmailConnections.find(c => c.owner === slot.owner) ?? null;
+                const busy = gmailBusyOwner === slot.owner;
+                const disabled = busy || gmailConfigured === false;
+                return (
+                  <div
+                    key={slot.owner}
+                    className={`px-4 py-3.5 flex flex-col gap-3 ${
+                      idx === 0 ? 'border-b border-[#F0F0ED]' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="text-[13px] font-semibold text-[#0B0B0C]">{slot.label}</p>
+                        <Pill tone={conn ? 'positive' : 'neutral'}>
+                          {conn ? 'Connected' : 'Not connected'}
+                        </Pill>
+                      </div>
+                      {conn ? (
+                        <p className="mt-1 text-[12px] text-[#71717A] truncate">
+                          {conn.email} ·{' '}
+                          {conn.last_polled_at
+                            ? `Last synced ${new Date(conn.last_polled_at).toLocaleString()}`
+                            : 'Never synced'}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[12px] text-[#71717A]">
+                          {slot.owner === 'partner'
+                            ? 'Connect directly or copy a 10-minute link for her device'
+                            : 'Authorize read-only access to Sparkasse alerts'}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {conn ? (
+                        <>
+                          <GhostButton
+                            size="sm"
+                            onClick={() => {
+                              void handleSyncGmailOwner(slot.owner);
+                            }}
+                            disabled={busy}
+                          >
+                            <RefreshCw
+                              size={14}
+                              className={busy ? 'animate-spin' : ''}
+                              aria-hidden="true"
+                            />
+                            Sync now
+                          </GhostButton>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleDisconnectGmail(slot.owner);
+                            }}
+                            disabled={busy}
+                            className="h-10 px-3 rounded-[10px] text-[12px] font-semibold text-[#DC2626] hover:bg-[rgba(220,38,38,0.08)] transition-colors inline-flex items-center gap-1.5 border-0 bg-transparent cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
+                            Disconnect
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <GhostButton
+                            size="sm"
+                            onClick={() => {
+                              void handleConnectGmail(slot.owner);
+                            }}
+                            disabled={disabled}
+                          >
+                            <Link2 size={14} aria-hidden="true" />
+                            Connect Gmail
+                          </GhostButton>
+                          <GhostButton
+                            size="sm"
+                            onClick={() => {
+                              void handleCopyGmailLink(slot.owner);
+                            }}
+                            disabled={disabled}
+                          >
+                            {copiedOwner === slot.owner ? (
+                              <>
+                                <CheckCircle2 size={14} className="text-[#1F8A4C]" aria-hidden="true" />
+                                Copied!
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={14} aria-hidden="true" />
+                                {slot.copyLabel}
+                              </>
+                            )}
+                          </GhostButton>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
         </Card>
       )}
 
       {/* ── Export / import ── */}
       <Card flush>
-        <div className="px-5 py-4 border-b border-outline-variant/12 flex items-center gap-3">
-          <IconBox icon="database" tone="tertiary" />
+        <div className="px-4 py-3.5 border-b border-[#EAEAE7] flex items-center gap-3">
+          <div className="w-9 h-9 rounded-[10px] bg-[#F0F0ED] text-[#0B0B0C] flex items-center justify-center flex-none">
+            <Database size={18} aria-hidden="true" />
+          </div>
           <div>
-            <p className="text-body font-bold">Export / Import</p>
-            <p className="mt-0.5 text-label text-secondary">CSV backup and restore</p>
+            <p className="text-[14px] font-semibold text-[#0B0B0C]">Export / Import</p>
+            <p className="mt-0.5 text-[12px] text-[#71717A]">CSV backup and restore</p>
           </div>
         </div>
         {csvSets.map((set, i) => (
           <div
             key={set.key}
-            className={`px-5 py-3 flex items-center justify-between gap-3 ${
-              i < csvSets.length - 1 ? 'border-b border-outline-variant/[.08]' : ''
+            className={`px-4 py-3 flex items-center justify-between gap-3 ${
+              i < csvSets.length - 1 ? 'border-b border-[#F0F0ED]' : ''
             }`}
           >
             <div className="min-w-0">
-              <p className="text-body font-semibold">{set.name}</p>
-              <p className="mt-0.5 text-label text-secondary tabular-nums">{set.count}</p>
+              <p className="text-[13px] font-semibold text-[#0B0B0C]">{set.name}</p>
+              <p className="mt-0.5 text-[12px] text-[#71717A] tabular-nums">{set.count}</p>
             </div>
             <div className="flex gap-2 flex-none">
-              <GhostButton size="sm" onClick={() => { void exportCSV(set.key); }}>
-                <Download size={15} /> Export
+              <GhostButton
+                size="sm"
+                onClick={() => {
+                  void exportCSV(set.key);
+                }}
+              >
+                <Download size={14} aria-hidden="true" /> Export
               </GhostButton>
               <label
-                className="h-10 px-3 text-caption inline-flex items-center justify-center gap-1.5 rounded-field
-                  font-semibold bg-surface-container-high text-on-surface hover:bg-surface-bright
+                className="h-10 px-3 text-[12px] inline-flex items-center justify-center gap-1.5 rounded-[10px]
+                  font-semibold border border-[#E4E4E0] bg-white text-[#0B0B0C] hover:bg-[#F5F5F3]
                   transition-colors cursor-pointer"
               >
-                <Upload size={15} /> Import
+                <Upload size={14} aria-hidden="true" /> Import
                 <input
                   type="file"
                   accept=".csv"
@@ -621,35 +931,37 @@ export const DataManagement: React.FC<DataManagementProps> = ({
 
       {/* ── Session ── */}
       <Card flush>
-        <div className="px-5 py-4 border-b border-outline-variant/12 flex items-center gap-3">
-          <IconBox icon="person" tone="neutral" />
+        <div className="px-4 py-3.5 border-b border-[#EAEAE7] flex items-center gap-3">
+          <div className="w-9 h-9 rounded-[10px] bg-[#F0F0ED] text-[#0B0B0C] flex items-center justify-center flex-none">
+            <User size={18} aria-hidden="true" />
+          </div>
           <div className="flex-1 min-w-0">
-            <p className="text-body font-bold">{userId ? 'Google Account' : 'Guest Session'}</p>
-            <p className="mt-0.5 text-label text-secondary">
+            <p className="text-[14px] font-semibold text-[#0B0B0C]">
+              {userId ? 'Google Account' : 'Guest Session'}
+            </p>
+            <p className="mt-0.5 text-[12px] text-[#71717A]">
               {userId ? 'Private cloud sync enabled' : 'Local data only — no cloud'}
             </p>
           </div>
-          <Pill tone={userId ? 'primary' : 'neutral'}>
-            {userId ? 'Synced' : 'Local Mode'}
-          </Pill>
+          <Pill tone={userId ? 'positive' : 'neutral'}>{userId ? 'Synced' : 'Local Mode'}</Pill>
         </div>
 
         {userId && (
-          <div className="px-5 py-4 border-b border-outline-variant/[.08]">
+          <div className="px-4 py-3.5 border-b border-[#F0F0ED]">
             <FieldLabel className="mb-1">Signed in as</FieldLabel>
-            <p className="text-body font-semibold break-all">
+            <p className="text-[13px] font-semibold text-[#0B0B0C] break-all">
               {accountEmail ?? 'Google account'}
             </p>
-            <p className="mt-2 text-micro text-secondary italic">
-              Your data is tied to this account. Sign in with it on another device to
-              see the same figures.
+            <p className="mt-1.5 text-[12px] text-[#71717A]">
+              Your data is tied to this account. Sign in with it on another device to see the same
+              figures.
             </p>
           </div>
         )}
 
-        <div className="px-5 py-3">
+        <div className="px-4 py-2.5">
           <DangerButton onClick={onLogout}>
-            <LogOut size={16} />
+            <LogOut size={15} aria-hidden="true" />
             {userId ? 'Exit Session' : 'Exit Guest Mode'}
           </DangerButton>
         </div>
@@ -658,77 +970,88 @@ export const DataManagement: React.FC<DataManagementProps> = ({
       {/* ── Integrations ── */}
       {userId && (
         <Card flush>
-          <div className="px-5 py-4 border-b border-outline-variant/12 flex items-center gap-3">
-            <IconBox icon="key" tone="neutral" />
+          <div className="px-4 py-3.5 border-b border-[#EAEAE7] flex items-center gap-3">
+            <div className="w-9 h-9 rounded-[10px] bg-[#F0F0ED] text-[#0B0B0C] flex items-center justify-center flex-none">
+              <Key size={18} aria-hidden="true" />
+            </div>
             <div>
-              <p className="text-body font-bold">API Integrations</p>
-              <p className="mt-0.5 text-label text-secondary">Service tokens for apps like Life OS</p>
+              <p className="text-[14px] font-semibold text-[#0B0B0C]">API Integrations</p>
+              <p className="mt-0.5 text-[12px] text-[#71717A]">
+                Service tokens for apps like Life OS
+              </p>
             </div>
           </div>
 
-          <div className="px-5 py-4">
+          <div className="px-4 py-3.5">
             <div className="flex justify-between items-center gap-3 mb-3">
-              <p className="text-body text-secondary">Active Tokens</p>
+              <p className="text-[13px] text-[#71717A]">Active Tokens</p>
               <button
+                type="button"
                 onClick={handleGenerateToken}
                 disabled={isGeneratingToken}
-                className="h-10 px-3 rounded-field border-0 bg-primary/10 text-primary text-label font-bold
-                  cursor-pointer hover:bg-primary/20 transition-colors flex-none disabled:opacity-50"
+                className="h-9 px-3 rounded-[10px] border-0 bg-[#0B0B0C] text-[#FAFAF9] text-[12px] font-medium
+                  cursor-pointer hover:bg-[#27272A] transition-colors flex-none disabled:opacity-50"
               >
                 {isGeneratingToken ? 'Generating…' : '+ Generate Token'}
               </button>
             </div>
 
-            <label className="mb-4 flex items-center gap-2 text-label text-secondary cursor-pointer select-none">
+            <label className="mb-3.5 flex items-center gap-2 text-[12px] text-[#71717A] cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={canEditLoansAndStocks}
                 onChange={e => setCanEditLoansAndStocks(e.target.checked)}
-                className="w-4 h-4 rounded accent-primary"
+                className="w-4 h-4 rounded border-[#E4E4E0] text-[#0B0B0C] focus:ring-0"
               />
               Can edit loans &amp; stocks
             </label>
 
             {newTokenText && (
-              <div className="mb-4 p-4 rounded-card bg-positive/10 border border-positive/20">
-                <p className="mb-1 text-label font-bold text-positive">
+              <div className="mb-3.5 p-3.5 rounded-[12px] bg-[rgba(31,138,76,0.08)] border border-[rgba(31,138,76,0.2)]">
+                <p className="mb-1 text-[12px] font-semibold text-[#1F8A4C]">
                   New token generated — copy it now, it will not be shown again.
                 </p>
                 <div className="flex items-center justify-between gap-2">
-                  <p className="font-mono text-caption break-all select-all">{newTokenText}</p>
+                  <p className="font-mono text-[12px] text-[#0B0B0C] break-all select-all">
+                    {newTokenText}
+                  </p>
                   <button
+                    type="button"
                     onClick={() => navigator.clipboard.writeText(newTokenText)}
                     aria-label="Copy token"
-                    className="w-11 h-11 flex items-center justify-center flex-none text-secondary hover:text-on-surface"
+                    className="w-9 h-9 flex items-center justify-center flex-none rounded-[8px] border-0 bg-transparent text-[#71717A] hover:text-[#0B0B0C] cursor-pointer"
                   >
-                    <Copy size={14} />
+                    <Copy size={14} aria-hidden="true" />
                   </button>
                 </div>
               </div>
             )}
 
             {tokens.length === 0 ? (
-              <p className="text-label text-secondary italic">No active tokens.</p>
+              <p className="text-[12px] text-[#71717A]">No active tokens.</p>
             ) : (
               <div className="flex flex-col gap-2">
                 {tokens.map(token => (
                   <Tile key={token.id}>
                     <span className="min-w-0">
                       <span className="flex items-center gap-2 min-w-0">
-                        <span className="block text-body font-bold truncate">{token.token_name}</span>
+                        <span className="block text-[13px] font-semibold text-[#0B0B0C] truncate">
+                          {token.token_name}
+                        </span>
                         {token.scope === 'read_write' && (
-                          <span className="flex-none px-1.5 py-0.5 rounded-field bg-tertiary/10 text-tertiary text-micro font-bold">
+                          <span className="flex-none px-1.5 py-0.5 rounded-[6px] bg-[rgba(110,86,207,0.1)] text-[#6E56CF] text-[10px] font-semibold">
                             can edit
                           </span>
                         )}
                       </span>
-                      <span className="block mt-0.5 text-micro text-secondary">
+                      <span className="block mt-0.5 text-[11px] text-[#71717A]">
                         Created {new Date(token.created_at).toLocaleDateString()}
                       </span>
                     </span>
                     <button
+                      type="button"
                       onClick={() => handleRevokeToken(token.id)}
-                      className="h-10 px-3 rounded-field text-label text-negative hover:bg-negative/10 transition-colors flex-none"
+                      className="h-9 px-3 rounded-[8px] border-0 bg-transparent text-[12px] font-medium text-[#DC2626] hover:bg-[rgba(220,38,38,0.08)] transition-colors flex-none cursor-pointer"
                     >
                       Revoke
                     </button>

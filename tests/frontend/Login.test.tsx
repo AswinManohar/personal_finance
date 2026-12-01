@@ -20,9 +20,14 @@ beforeEach(() => vi.clearAllMocks());
 
 describe('Login error surfacing', () => {
   it('shows the failure instead of doing nothing', async () => {
-    signInWithGoogle.mockResolvedValue({ error: new Error('VITE_GOOGLE_WEB_CLIENT_ID is not set.') });
+    signInWithGoogle.mockResolvedValue({
+      error: new Error('VITE_GOOGLE_WEB_CLIENT_ID is not set.'),
+    });
     const user = userEvent.setup();
     render(<Login onGuestEnter={() => {}} />);
+
+    expect(screen.getByText('Cashflow')).toBeInTheDocument();
+    expect(screen.getByText('Your money, clearly.')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /continue with google/i }));
 
@@ -37,5 +42,15 @@ describe('Login error surfacing', () => {
     await user.click(screen.getByRole('button', { name: /continue with google/i }));
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('enters guest mode when Continue as Guest is clicked', async () => {
+    const onGuestEnter = vi.fn();
+    const user = userEvent.setup();
+    render(<Login onGuestEnter={onGuestEnter} />);
+
+    await user.click(screen.getByRole('button', { name: /continue as guest/i }));
+
+    expect(onGuestEnter).toHaveBeenCalledTimes(1);
   });
 });
