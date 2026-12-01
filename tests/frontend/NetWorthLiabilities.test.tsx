@@ -4,36 +4,43 @@ import { render, screen } from '@testing-library/react';
 import { NetWorth } from '../../components/NetWorth';
 import { Loan, NetWorthState } from '../../types';
 
-const nw: NetWorthState = { goldInvestment: 0, otherAssets: 0, remainingLoan: 0, monthlyRecurringSavings: 0, accumulatedSavings: 1000 };
-const loans: Loan[] = [{ id: 'l1', name: 'Sparkasse Loan', balance: 36000, interestRate: 7.5, monthlyPayment: 500 }];
+const nw: NetWorthState = {
+  goldInvestment: 0,
+  otherAssets: 0,
+  remainingLoan: 0,
+  monthlyRecurringSavings: 0,
+  accumulatedSavings: 1000,
+};
 
-const renderNetWorth = (loanList: Loan[] = loans) =>
+const loans: Loan[] = [
+  { id: 'l1', name: 'Sparkasse Loan', balance: 36000, interestRate: 7.5, monthlyPayment: 500 },
+];
+
+const renderNetWorth = (loanList: Loan[] = loans, nwOverride: NetWorthState = nw) =>
   render(
     <NetWorth
-      netWorthData={nw} setNetWorthData={() => {}}
-      stocks={[]} portfolio={[]}
-      history={[]} setHistory={() => {}}
+      netWorthData={nwOverride}
+      setNetWorthData={() => {}}
+      stocks={[]}
+      portfolio={[]}
+      history={[]}
+      setHistory={() => {}}
       loans={loanList}
-    />
+    />,
   );
 
 describe('Net worth liabilities from loans', () => {
   it('uses the sum of tracked loans as total liabilities', () => {
     renderNetWorth();
-    expect(document.body.textContent).toContain('36,000');
-    // assets €1,000 − liabilities €36,000 → negative
-    expect(screen.getByText('Liabilities exceed assets')).toBeTruthy();
+    expect(screen.getByTestId('net-worth-liabilities-card').textContent).toContain('€36,000');
+    // assets €1,000 − liabilities €36,000 → −€35,000
+    expect(screen.getByTestId('net-worth-hero').textContent).toContain('−€35,000');
   });
 
   it('falls back to remainingLoan when no loans are tracked', () => {
-    render(
-      <NetWorth
-        netWorthData={{ ...nw, remainingLoan: 500 }} setNetWorthData={() => {}}
-        stocks={[]} portfolio={[]}
-        history={[]} setHistory={() => {}}
-        loans={[]}
-      />
-    );
-    expect(screen.getByText('Assets exceed liabilities')).toBeTruthy();
+    renderNetWorth([], { ...nw, remainingLoan: 500 });
+    expect(screen.getByTestId('net-worth-liabilities-card').textContent).toContain('€500');
+    // assets €1,000 − liabilities €500 → €500
+    expect(screen.getByTestId('net-worth-hero').textContent).toBe('€500');
   });
 });
