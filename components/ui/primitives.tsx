@@ -26,28 +26,28 @@ const TONE_TEXT: Record<Tone, string> = {
  * pick up whatever sits behind it instead.
  */
 const TONE_TINT: Record<Tone, string> = {
-  primary: 'bg-[rgba(193,193,255,0.1)]',
-  positive: 'bg-[rgba(61,214,140,0.1)]',
-  negative: 'bg-[rgba(242,107,107,0.1)]',
-  tertiary: 'bg-[rgba(238,192,96,0.1)]',
-  neutral: 'bg-surface-container-high',
+  primary: 'bg-[#F0F0ED]',
+  positive: 'bg-[rgba(31,138,76,0.1)]',
+  negative: 'bg-[rgba(220,38,38,0.08)]',
+  tertiary: 'bg-[rgba(110,86,207,0.1)]',
+  neutral: 'bg-[#F0F0ED]',
 };
 
 /** Hairline used between list rows and card sections throughout the design. */
-export const HAIRLINE = 'border-outline-variant/12';
+export const HAIRLINE = 'border-[#EAEAE7]';
 
-/** The one card recipe: #1a1b20, 16px radius, 20px padding. */
+/** Cashflow Lite card recipe: crisp white surface, 1px hairline border, 14px radius. */
 export const Card: React.FC<{
   children: React.ReactNode;
   className?: string;
-  /** Left accent stripe — the prototype uses this on the Income card only. */
+  /** Left accent stripe — used to highlight key summary cards. */
   accent?: boolean;
   /** Removes padding so the card can host full-bleed rows (Data screen). */
   flush?: boolean;
 }> = ({ children, className = '', accent = false, flush = false }) => (
   <div
-    className={`bg-surface-container-low rounded-card ${flush ? 'overflow-hidden' : 'p-5'} ${
-      accent ? 'border-l-4 border-primary' : ''
+    className={`bg-white border border-[#EAEAE7] rounded-[14px] ${flush ? 'overflow-hidden' : 'p-5'} ${
+      accent ? 'border-l-4 border-l-primary' : ''
     } ${className}`}
   >
     {children}
@@ -179,7 +179,7 @@ export const Tile: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
 }) => (
   <div
     {...rest}
-    className={`bg-[rgba(41,42,46,0.4)] rounded-xl p-3 flex items-center justify-between gap-3 ${className}`}
+    className={`bg-[#F5F5F3] rounded-xl p-3 flex items-center justify-between gap-3 ${className}`}
   >
     {children}
   </div>
@@ -204,7 +204,7 @@ export const ProgressBar: React.FC<{
     neutral: 'bg-primary-container',
   };
   return (
-    <div className={`h-2 bg-surface-container-highest rounded-full overflow-hidden ${className}`}>
+    <div className={`h-2 bg-[#F0F0ED] rounded-full overflow-hidden ${className}`}>
       <div
         className={`h-full rounded-full transition-[width] duration-500 ${fill[tone]}`}
         style={{ width: `${pct}%` }}

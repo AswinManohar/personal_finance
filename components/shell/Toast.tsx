@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
- * Transient confirmation, per the prototype: centred, just above the bottom bar.
- *
- * Replaces the `alert()` calls scattered through the screens, which block the
- * thread and look nothing like the app.
+ * Transient confirmation, per Cashflow Lite: dark pill centred near the top.
  */
 export const Toast: React.FC<{ message: string | null }> = ({ message }) => {
   if (!message) return null;
@@ -12,9 +9,9 @@ export const Toast: React.FC<{ message: string | null }> = ({ message }) => {
     <div
       role="status"
       aria-live="polite"
-      className="absolute bottom-20 left-1/2 -translate-x-1/2 z-50 max-w-[90%] px-5 py-2.5 rounded-xl
-        bg-surface-container-highest text-on-surface text-caption font-semibold text-center
-        shadow-[0_4px_16px_rgba(0,0,0,0.4)] animate-toast-in"
+      className="absolute top-14 left-1/2 -translate-x-1/2 z-50 max-w-[90%] px-4 py-2.5 rounded-full
+        bg-[#0B0B0C] text-[#FAFAF9] text-[13px] font-medium text-center whitespace-nowrap truncate
+        shadow-[0_4px_16px_rgba(11,11,12,0.16)] animate-toast-in"
     >
       {message}
     </div>

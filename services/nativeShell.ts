@@ -29,7 +29,7 @@ export const startNativeShell = async (handlers: NativeShellHandlers): Promise<(
   // The shell reserves the inset itself (see .app-header-safe), so the status
   // bar must not also push the WebView down or the header gets the space twice.
   await StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {});
-  await StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+  await StatusBar.setStyle({ style: Style.Light }).catch(() => {});
 
   // `native` resizes the WebView itself, which keeps the flex shell intact —
   // `body` would shrink the document and fight the 100dvh viewport.

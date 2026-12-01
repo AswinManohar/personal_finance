@@ -167,4 +167,4 @@ export interface EmergencyFundState {
 // 'stmt' is Statement Review. It used to render inside the Expenses screen; the
 // mobile design promotes it to a destination of its own, reached from the More
 // sheet, so it needs a tab id like everything else.
-export type ActiveTab = 'expenses' | 'savings' | 'investment' | 'networth' | 'fire' | 'portfolio' | 'stocks' | 'data' | 'goal' | 'debts' | 'stmt' | 'chat';
+export type ActiveTab = 'expenses' | 'savings' | 'investment' | 'networth' | 'fire' | 'portfolio' | 'stocks' | 'data' | 'goal' | 'debts' | 'stmt' | 'chat' | 'projection';
