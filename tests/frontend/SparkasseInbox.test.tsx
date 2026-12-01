@@ -1,43 +1,39 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ExpenseOwner } from '../../types';
 
 const pollSparkasse = vi.fn();
 const readSparkassePending = vi.fn();
-const readSparkasseStatus = vi.fn();
+const readSparkasseOwnerStatus = vi.fn();
 const resolveSparkasseItem = vi.fn();
 
 vi.mock('../../services/sparkasseCapture', () => ({
-  pollSparkasse: () => pollSparkasse(),
+  pollSparkasse: (owner?: ExpenseOwner) => pollSparkasse(owner),
   readSparkassePending: () => readSparkassePending(),
-  readSparkasseStatus: () => readSparkasseStatus(),
+  readSparkasseOwnerStatus: (owner: ExpenseOwner) => readSparkasseOwnerStatus(owner),
+  readSparkasseStatus: () => readSparkasseOwnerStatus('me'),
   resolveSparkasseItem: (key: string) => resolveSparkasseItem(key),
 }));
 
-// Must be a spy, not a constant: the component re-reads authorization on mount
-// and overwrites whatever readSparkasseStatus said, so a hardcoded `true` here
-// would make the "prompts to connect" assertion permanently unreachable.
 const isAuthorized = vi.fn();
 const authorize = vi.fn();
+const readConnectedEmail = vi.fn();
 vi.mock('../../services/gmailAuth', () => ({
-  isAuthorized: () => isAuthorized(),
-  authorize: () => authorize(),
+  isAuthorized: (owner: ExpenseOwner = 'me') => isAuthorized(owner),
+  authorize: (owner: ExpenseOwner = 'me') => authorize(owner),
+  readConnectedEmail: (owner: ExpenseOwner = 'me') => readConnectedEmail(owner),
 }));
 
 import { SparkasseInbox } from '../../components/SparkasseInbox';
-
-/**
- * The states are enforced, not decorative. An `incoming` or `settlement` item
- * must have no save control AT ALL — not a disabled one — because the whole
- * point is that no code path leads from them to an Expense.
- */
 
 const item = (overrides: Record<string, unknown> = {}) => ({
   key: 'gmail:m1#0',
   messageId: 'm1',
   postedAt: 1786027523000,
   possibleDuplicateOf: null,
+  owner: 'me' as ExpenseOwner,
   line: {
     kind: 'clean',
     counterparty: 'EDEKA',
@@ -60,23 +56,19 @@ beforeEach(() => {
   vi.clearAllMocks();
   isAuthorized.mockResolvedValue(true);
   authorize.mockResolvedValue(true);
-  readSparkasseStatus.mockReturnValue(healthy);
+  readConnectedEmail.mockReturnValue(null);
+  readSparkasseOwnerStatus.mockReturnValue(healthy);
   readSparkassePending.mockReturnValue([]);
   pollSparkasse.mockResolvedValue([]);
-  // Without a return value this yields undefined, and the component sets it as
-  // the pending list — a TypeError swallowed by React after the assertions.
   resolveSparkasseItem.mockReturnValue([]);
 });
 
 describe('SparkasseInbox', () => {
-  /**
-   * Collapsing is a display concern only. The card is already conditional — it
-   * exists ONLY while something is pending or wrong — so a collapse that also
-   * hid the reason would leave a card that says nothing at all.
-   */
   it('collapses the body but keeps the pending count and the alarm visible', async () => {
     readSparkassePending.mockReturnValue([item()]);
-    readSparkasseStatus.mockReturnValue({ ...healthy, lastPollFailedAt: Date.now() });
+    readSparkasseOwnerStatus.mockImplementation((owner: ExpenseOwner) =>
+      owner === 'me' ? { ...healthy, lastPollFailedAt: Date.now() } : healthy,
+    );
     const user = userEvent.setup();
     render(<SparkasseInbox onAddExpense={async () => {}} />);
 
@@ -100,7 +92,7 @@ describe('SparkasseInbox', () => {
     expect(await screen.findByText(/EDEKA/)).toBeInTheDocument();
   });
 
-  it('renders nothing when idle and healthy', () => {
+  it('renders nothing when idle and healthy with both accounts connected', () => {
     const { container } = render(<SparkasseInbox onAddExpense={async () => {}} />);
     expect(container).toBeEmptyDOMElement();
   });
@@ -113,7 +105,14 @@ describe('SparkasseInbox', () => {
 
   it('offers no save control for an incoming item', async () => {
     readSparkassePending.mockReturnValue([
-      item({ line: { kind: 'incoming', counterparty: 'ARBEITGEBER', amount: 2400, raw: 'ARBEITGEBER: +2.400,00 EUR' } }),
+      item({
+        line: {
+          kind: 'incoming',
+          counterparty: 'ARBEITGEBER',
+          amount: 2400,
+          raw: 'ARBEITGEBER: +2.400,00 EUR',
+        },
+      }),
     ]);
     const user = userEvent.setup();
     render(<SparkasseInbox onAddExpense={async () => {}} />);
@@ -124,7 +123,14 @@ describe('SparkasseInbox', () => {
 
   it('offers no save control for the Advanzia settlement', async () => {
     readSparkassePending.mockReturnValue([
-      item({ line: { kind: 'settlement', counterparty: 'ADVANZIA BANK S.A.', amount: 487.32, raw: 'ADVANZIA BANK S.A.: -487,32 EUR' } }),
+      item({
+        line: {
+          kind: 'settlement',
+          counterparty: 'ADVANZIA BANK S.A.',
+          amount: 487.32,
+          raw: 'ADVANZIA BANK S.A.: -487,32 EUR',
+        },
+      }),
     ]);
     const user = userEvent.setup();
     render(<SparkasseInbox onAddExpense={async () => {}} />);
@@ -133,7 +139,7 @@ describe('SparkasseInbox', () => {
     expect(screen.queryByRole('button', { name: /Hinzufügen/i })).not.toBeInTheDocument();
   });
 
-  it('saves a clean capture through onAddExpense', async () => {
+  it('saves a clean capture through onAddExpense with owner attribution', async () => {
     readSparkassePending.mockReturnValue([item()]);
     const onAddExpense = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -143,36 +149,102 @@ describe('SparkasseInbox', () => {
     await user.click(screen.getByRole('button', { name: /Hinzufügen/i }));
 
     await waitFor(() => expect(onAddExpense).toHaveBeenCalledOnce());
-    expect(onAddExpense.mock.calls[0][0]).toMatchObject({ name: 'EDEKA', amount: 20 });
+    expect(onAddExpense.mock.calls[0][0]).toMatchObject({
+      name: 'EDEKA',
+      amount: 20,
+      owner: 'me',
+    });
     expect(resolveSparkasseItem).toHaveBeenCalledWith('gmail:m1#0');
   });
 
-  it('prompts to connect Gmail when not authorized', async () => {
+  it('prompts to connect both my Gmail and wife Gmail when neither is authorized', async () => {
     isAuthorized.mockResolvedValue(false);
-    readSparkasseStatus.mockReturnValue({ ...healthy, authorized: false });
+    readSparkasseOwnerStatus.mockReturnValue({ ...healthy, authorized: false });
+    const user = userEvent.setup();
     render(<SparkasseInbox onAddExpense={async () => {}} />);
+
     expect(await screen.findByText(/Gmail verbinden/i)).toBeInTheDocument();
+    const myBtn = screen.getByRole('button', { name: /Connect my Gmail/i });
+    const wifeBtn = screen.getByRole('button', { name: /Connect wife's Gmail/i });
+    expect(myBtn).toBeInTheDocument();
+    expect(wifeBtn).toBeInTheDocument();
+
+    await user.click(wifeBtn);
+    expect(authorize).toHaveBeenCalledWith('partner');
+  });
+
+  it('shows Connect wife Gmail when me is connected and partner is not yet connected', async () => {
+    isAuthorized.mockImplementation(async (owner: ExpenseOwner) => owner === 'me');
+    readSparkasseOwnerStatus.mockImplementation((owner: ExpenseOwner) =>
+      owner === 'me' ? healthy : { ...healthy, authorized: false, lastPolledAt: 0 },
+    );
+    readConnectedEmail.mockImplementation((owner: ExpenseOwner) =>
+      owner === 'me' ? 'me@gmail.com' : null,
+    );
+    const user = userEvent.setup();
+    render(<SparkasseInbox onAddExpense={async () => {}} />);
+
+    expect(await screen.findByText('me@gmail.com')).toBeInTheDocument();
+    const wifeBtn = screen.getByRole('button', { name: /Connect wife's Gmail/i });
+    await user.click(wifeBtn);
+    expect(authorize).toHaveBeenCalledWith('partner');
+  });
+
+  it('shows Partner pill on partner captures and defaults SparkasseReview owner to partner', async () => {
+    readSparkassePending.mockReturnValue([
+      item({
+        key: 'gmail:partner:p1#0',
+        owner: 'partner',
+        line: {
+          kind: 'clean',
+          counterparty: 'REWE Partner',
+          amount: 34.5,
+          raw: 'REWE Partner: -34,50 EUR',
+        },
+      }),
+    ]);
+    const onAddExpense = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<SparkasseInbox onAddExpense={onAddExpense} />);
+
+    const rowBtn = await screen.findByRole('button', { name: /REWE Partner/i });
+    expect(within(rowBtn).getByText('Partner')).toBeInTheDocument();
+
+    await user.click(rowBtn);
+    const dialog = screen.getByRole('dialog', { name: 'Umsatz prüfen' });
+    const paidBy = within(dialog).getByRole('group', { name: 'Paid by' });
+    expect(within(paidBy).getByRole('button', { name: 'Partner' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: /Hinzufügen/i }));
+    await waitFor(() => expect(onAddExpense).toHaveBeenCalledOnce());
+    expect(onAddExpense.mock.calls[0][0]).toMatchObject({
+      name: 'REWE Partner',
+      amount: 34.5,
+      owner: 'partner',
+    });
   });
 
   it('does not poll Gmail when there is no authorization', async () => {
     isAuthorized.mockResolvedValue(false);
-    readSparkasseStatus.mockReturnValue({ ...healthy, authorized: false });
+    readSparkasseOwnerStatus.mockReturnValue({ ...healthy, authorized: false });
     render(<SparkasseInbox onAddExpense={async () => {}} />);
     await screen.findByText(/Gmail verbinden/i);
     expect(pollSparkasse).not.toHaveBeenCalled();
   });
 
   it('warns when Kontowecker mail stopped matching', async () => {
-    readSparkasseStatus.mockReturnValue({ ...healthy, lastSuspiciousAt: Date.now() });
+    readSparkasseOwnerStatus.mockImplementation((owner: ExpenseOwner) =>
+      owner === 'me' ? { ...healthy, lastSuspiciousAt: Date.now() } : healthy,
+    );
     render(<SparkasseInbox onAddExpense={async () => {}} />);
     expect(await screen.findByText(/nicht gelesen/i)).toBeInTheDocument();
   });
 
-  // Nothing ever resets the suspicious timestamp, so gating on "> 0" would pin
-  // the warning — and the whole card — forever after a single odd mail. A
-  // capture that worked afterwards is the proof it recovered.
   it('drops the warning once a capture succeeds after it', async () => {
-    readSparkasseStatus.mockReturnValue({
+    readSparkasseOwnerStatus.mockReturnValue({
       ...healthy,
       lastSuspiciousAt: Date.now() - 60_000,
       lastCaptureAt: Date.now(),
@@ -181,26 +253,21 @@ describe('SparkasseInbox', () => {
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 
-  // One poll reads a BATCH: a mail that parsed cleanly and a mail that yielded
-  // nothing arrive together and stamp both timestamps on the same millisecond.
-  // A strict `>` reads that tie as healthy, and the lost transactions are
-  // already in the seen-set — the alarm never gets a second chance to fire.
   it('still warns when a batch poll captured and lost in the same millisecond', async () => {
     const now = Date.now();
-    readSparkasseStatus.mockReturnValue({
-      ...healthy,
-      lastSuspiciousAt: now,
-      lastCaptureAt: now,
-    });
+    readSparkasseOwnerStatus.mockImplementation((owner: ExpenseOwner) =>
+      owner === 'me'
+        ? { ...healthy, lastSuspiciousAt: now, lastCaptureAt: now }
+        : healthy,
+    );
     render(<SparkasseInbox onAddExpense={async () => {}} />);
     expect(await screen.findByText(/nicht gelesen/i)).toBeInTheDocument();
   });
 
-  // An authorized poller that always fails leaves pending empty and nothing
-  // flagged, so without this the component renders nothing and capture dies
-  // unannounced.
   it('says so when the last poll could not reach Gmail', async () => {
-    readSparkasseStatus.mockReturnValue({ ...healthy, lastPollFailedAt: Date.now() });
+    readSparkasseOwnerStatus.mockImplementation((owner: ExpenseOwner) =>
+      owner === 'me' ? { ...healthy, lastPollFailedAt: Date.now() } : healthy,
+    );
     render(<SparkasseInbox onAddExpense={async () => {}} />);
     expect(await screen.findByText(/letzte Prüfung ist fehlgeschlagen/i)).toBeInTheDocument();
     expect(screen.getByText(/zuletzt geprüft/i)).toBeInTheDocument();
@@ -224,16 +291,15 @@ describe('SparkasseInbox', () => {
   it('reports a failed Gmail connection instead of doing nothing', async () => {
     isAuthorized.mockResolvedValue(false);
     authorize.mockResolvedValue(false);
-    readSparkasseStatus.mockReturnValue({ ...healthy, authorized: false });
+    readSparkasseOwnerStatus.mockReturnValue({ ...healthy, authorized: false });
     const user = userEvent.setup();
     render(<SparkasseInbox onAddExpense={async () => {}} />);
 
-    await user.click(await screen.findByRole('button', { name: /Gmail verbinden/i }));
+    await user.click(await screen.findByRole('button', { name: /Connect my Gmail/i }));
+    expect(authorize).toHaveBeenCalledWith('me');
     expect(await screen.findByText(/fehlgeschlagen/i)).toBeInTheDocument();
   });
 
-  // The sheet's UI is German, so a comma decimal is the ordinary way to type an
-  // amount; `Number('12,50')` is NaN and would reject a perfectly good input.
   it('accepts a comma decimal separator in the edited amount', async () => {
     readSparkassePending.mockReturnValue([item()]);
     const onAddExpense = vi.fn().mockResolvedValue(undefined);

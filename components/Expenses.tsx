@@ -1,16 +1,25 @@
-import React, { useState, useMemo } from 'react';
-import { Expense, ExpenseCategory, ExpenseOwner, IncomeState, RecurringFrequency } from '../types';
-import { Trash2, Repeat } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import {
-  Card, ChipGroup, CollapseToggle, ColumnChart, Donut, Dot, EmptyState, Field, FieldLabel,
-  IconBox, Input, ListRow, Pill, PrimaryButton, SectionLabel, Select, ToggleButton, FormError,
-} from './ui';
+  Expense,
+  ExpenseCategory,
+  ExpenseOwner,
+  IncomeState,
+  RecurringFrequency,
+} from '../types';
+import { ChipGroup, FormError, Pill, Select } from './ui';
 import { newId } from '../utils/id';
 import { localYmd, todayYmd } from '../utils/expenseDate';
 import { monthlyAmount } from '../utils/finance';
 import {
-  categoryTotals, monthlyTotal, oneOffExpenses, recurringBills, recurringIcon,
-  recurringSublabel, subscriptionExpenses, weeklyTotals, withinSpan,
+  categoryTotals,
+  monthlyTotal,
+  oneOffExpenses,
+  recurringBills,
+  recurringSublabel,
+  subscriptionExpenses,
+  withinSpan,
+  type TimeSpan,
 } from '../utils/expenseSummary';
 import { AdvanziaInbox } from './AdvanziaInbox';
 import { HouseholdGmailInbox } from './HouseholdGmailInbox';
@@ -32,17 +41,14 @@ interface ExpensesProps {
   onCaptureFocusHandled?: () => void;
 }
 
-import type { TimeSpan } from '../utils/expenseSummary';
-
-const CATEGORY_COLORS: Record<string, { stroke: string; bg: string; text: string }> = {
-  [ExpenseCategory.HOUSING]:       { stroke: '#c1c1ff', bg: 'bg-primary',      text: 'text-primary' },
-  [ExpenseCategory.FOOD]:          { stroke: '#eec060', bg: 'bg-tertiary',      text: 'text-tertiary' },
-  [ExpenseCategory.TRANSPORT]:     { stroke: '#3DD68C', bg: 'bg-[#3DD68C]',     text: 'text-[#3DD68C]' },
-  [ExpenseCategory.UTILITIES]:     { stroke: '#8183ff', bg: 'bg-primary-container', text: 'text-primary-container' },
-  [ExpenseCategory.ENTERTAINMENT]: { stroke: '#F26B6B', bg: 'bg-[#F26B6B]',    text: 'text-[#F26B6B]' },
-  [ExpenseCategory.OTHER]:         { stroke: '#ccc5c0', bg: 'bg-secondary',     text: 'text-secondary' },
+const CATEGORY_HEX: Record<ExpenseCategory, string> = {
+  [ExpenseCategory.HOUSING]: '#0B0B0C',
+  [ExpenseCategory.FOOD]: '#6E56CF',
+  [ExpenseCategory.TRANSPORT]: '#2F9E6E',
+  [ExpenseCategory.UTILITIES]: '#E07B39',
+  [ExpenseCategory.ENTERTAINMENT]: '#D6457A',
+  [ExpenseCategory.OTHER]: '#B4B4B0',
 };
-
 
 const SPAN_LABEL: Record<TimeSpan, string> = {
   '7d': 'last 7 days',
@@ -51,71 +57,14 @@ const SPAN_LABEL: Record<TimeSpan, string> = {
   all: 'all time',
 };
 
-const MONTH_OF = (ymd: string) =>
-  new Date(ymd + 'T00:00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-
-/**
- * Newest first. `YYYY-MM-DD` sorts correctly as a string, so this avoids the
- * `new Date(...)` round-trip that reinterpreted each date as UTC midnight.
- */
-const byDateDesc = (a: Expense, b: Expense): number =>
-  a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
-
-/**
- * Shared 56px row for Recurring Expenses and Subscriptions.
- *
- * Module-scoped on purpose. Declared inside Expenses it was a new component
- * type on every render, so every keystroke in the add form unmounted and
- * remounted every recurring row: hover-revealed buttons vanished mid-tap and
- * focus was lost.
- */
-const RecurringRow: React.FC<{
-  expense: Expense;
-  tone: 'primary' | 'tertiary';
-  divider: boolean;
-  onDelete: (id: string) => void;
-}> = ({ expense, tone, divider, onDelete }) => {
-  const tint = tone === 'primary' ? 'bg-[rgba(193,193,255,0.1)] text-primary' : 'bg-[rgba(238,192,96,0.1)] text-tertiary';
-  return (
-    <ListRow divider={divider} className="h-14 group">
-      <span data-testid="recurring-row" className="flex items-center gap-3 min-w-0">
-        <span className={`w-9 h-9 rounded-field flex items-center justify-center flex-none ${tint}`}>
-          <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
-            {recurringIcon(expense)}
-          </span>
-        </span>
-        <span className="min-w-0">
-          <span className="block text-caption font-semibold truncate">{expense.name}</span>
-          <span className="flex items-center gap-1.5 min-w-0">
-            <span className="block text-label text-secondary opacity-70 truncate">
-              {recurringSublabel(expense)}
-            </span>
-            {/* Moved off the Savings Hub's recurring list when that card went. */}
-            {expense.isEssential && <Pill tone="positive">Essential</Pill>}
-            {expense.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
-          </span>
-        </span>
-      </span>
-      <span className="flex items-center gap-2 flex-none">
-        <span className={`text-caption font-bold tabular-nums ${tone === 'primary' ? 'text-primary' : 'text-tertiary'}`}>
-          €{monthlyAmount(expense).toFixed(2)}
-        </span>
-        <button
-          onClick={() => onDelete(expense.id)}
-          aria-label={`Delete ${expense.name}`}
-          className="w-11 h-11 flex items-center justify-center text-secondary hover:text-negative transition-colors md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-        >
-          <Trash2 size={14} />
-        </button>
-      </span>
-    </ListRow>
-  );
-};
+const SPAN_OPTIONS: { value: TimeSpan; label: string }[] = [
+  { value: '7d', label: '7D' },
+  { value: '30d', label: '30D' },
+  { value: '90d', label: '90D' },
+  { value: 'all', label: 'All' },
+];
 
 type OwnerFilter = 'all' | ExpenseOwner;
-
-const matchesOwner = (expense: Expense, filter: OwnerFilter): boolean =>
-  filter === 'all' ? true : (expense.owner ?? 'me') === filter;
 
 const OWNER_OPTIONS: { value: ExpenseOwner; label: string }[] = [
   { value: 'me', label: 'Me' },
@@ -128,54 +77,148 @@ const OWNER_FILTER_OPTIONS: { value: OwnerFilter; label: string }[] = [
   { value: 'partner', label: 'Partner' },
 ];
 
-export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, income, setIncome, onSync, onExpenseDeleted, onExpenseRestored, captureFocusKey, onCaptureFocusHandled }) => {
+const matchesOwner = (expense: Expense, filter: OwnerFilter): boolean =>
+  filter === 'all' ? true : (expense.owner ?? 'me') === filter;
+
+const formatEuro = (amount: number): string =>
+  `€${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const byDateDesc = (a: Expense, b: Expense): number =>
+  a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
+
+const RecurringRow: React.FC<{
+  expense: Expense;
+  divider: boolean;
+  onDelete: (id: string) => void;
+}> = ({ expense, divider, onDelete }) => (
+  <div
+    data-testid="recurring-row"
+    className={`flex items-center justify-between gap-3 py-3 group ${
+      divider ? 'border-t border-[#F0F0ED]' : ''
+    }`}
+  >
+    <div className="flex flex-col gap-0.5 min-w-0">
+      <div className="flex items-center gap-1.5 min-w-0">
+        <span className="text-[14px] text-[#0B0B0C] truncate">{expense.name}</span>
+        {expense.isEssential && <Pill tone="positive">Essential</Pill>}
+        {expense.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
+      </div>
+      <span className="text-[12px] text-[#A1A1AA] truncate">
+        {recurringSublabel(expense)}
+      </span>
+    </div>
+    <div className="flex items-center gap-1 flex-none">
+      <span className="text-[14px] text-[#0B0B0C] tabular-nums">
+        {formatEuro(monthlyAmount(expense))}
+      </span>
+      <button
+        type="button"
+        onClick={() => onDelete(expense.id)}
+        aria-label={`Delete ${expense.name}`}
+        className="w-8 h-8 flex items-center justify-center rounded-lg text-[#A1A1AA] hover:text-[#DC2626] hover:bg-[rgba(220,38,38,0.06)] transition-colors md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 cursor-pointer"
+      >
+        <Trash2 size={14} aria-hidden="true" />
+      </button>
+    </div>
+  </div>
+);
+
+const SwitchRow: React.FC<{
+  label: string;
+  checked: boolean;
+  onToggle: () => void;
+}> = ({ label, checked, onToggle }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={onToggle}
+    className="flex items-center justify-between w-full py-3 border-b border-[#EAEAE7] bg-transparent text-left text-[14px] text-[#0B0B0C] cursor-pointer"
+  >
+    <span>{label}</span>
+    <span
+      aria-hidden="true"
+      className={`w-10 h-6 rounded-full p-0.5 transition-colors flex items-center flex-none ${
+        checked ? 'bg-[#0B0B0C]' : 'bg-[#E4E4E0]'
+      }`}
+    >
+      <span
+        className={`w-5 h-5 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.16)] transition-transform ${
+          checked ? 'translate-x-4' : 'translate-x-0'
+        }`}
+      />
+    </span>
+  </button>
+);
+
+export const Expenses: React.FC<ExpensesProps> = ({
+  expenses,
+  setExpenses,
+  onSync,
+  onExpenseDeleted,
+  onExpenseRestored,
+  captureFocusKey,
+  onCaptureFocusHandled,
+}) => {
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newAmount, setNewAmount] = useState('');
   const [newCategory, setNewCategory] = useState<ExpenseCategory>(ExpenseCategory.FOOD);
   const [newVendor, setNewVendor] = useState('');
-  const [newDate, setNewDate] = useState(todayYmd());
+  const [newDate, setNewDate] = useState(() => todayYmd());
   const [newOwner, setNewOwner] = useState<ExpenseOwner>('me');
   const [newIsRecurring, setNewIsRecurring] = useState(false);
-  const [newRecurringFrequency, setNewRecurringFrequency] = useState<RecurringFrequency>('monthly');
-  // Bill unless said otherwise. Only read when `newIsRecurring` — a one-off
-  // expense is neither, and must be stored with no opinion rather than `false`.
+  const [newRecurringFrequency, setNewRecurringFrequency] =
+    useState<RecurringFrequency>('monthly');
   const [newIsSubscription, setNewIsSubscription] = useState(false);
   const [newIsEssential, setNewIsEssential] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
   const [timeSpan, setTimeSpan] = useState<TimeSpan>('30d');
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('all');
-  const [formError, setFormError] = useState<string | null>(null);
-  /**
-   * The one action undo can walk back, or null.
-   *
-   * Deliberately a single slot rather than a stack. Every entry here is already
-   * committed to the cloud, so a deep history would let someone reverse a sync
-   * from ten minutes ago and be unable to tell what they had just undone. One
-   * step covers the mistake this exists for — the wrong row tapped, the button
-   * hit twice — and nothing beyond it.
-   */
-  const [undoable, setUndoable] = useState<{ kind: 'add' | 'delete'; expense: Expense } | null>(null);
-  /** Category whose day-by-day breakdown is open, or null. */
-  const [drilldown, setDrilldown] = useState<ExpenseCategory | null>(null);
-  // Per-card collapse, independent of the drill-down above — collapsing
-  // Breakdown hides the whole donut/category list, drill-down is a detail
-  // inside that list.
-  const [breakdownCollapsed, setBreakdownCollapsed] = useState(false);
-  const [recentCollapsed, setRecentCollapsed] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<ExpenseCategory | null>(null);
+  const [undoable, setUndoable] = useState<{ kind: 'add' | 'delete'; expense: Expense } | null>(
+    null,
+  );
 
-  const [localSalaryMe, setLocalSalaryMe] = useState(income.salaryMe?.toString() || '');
-  const [localSalaryPartner, setLocalSalaryPartner] = useState(income.salaryPartner?.toString() || '');
-  const [isSavingIncome, setIsSavingIncome] = useState(false);
+  const today = useToday();
+  const todayStr = useMemo(() => localYmd(today), [today]);
+  const yesterdayStr = useMemo(() => {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    d.setDate(d.getDate() - 1);
+    return localYmd(d);
+  }, [today]);
 
-  React.useEffect(() => {
-    setLocalSalaryMe(income.salaryMe ? income.salaryMe.toString() : '');
-    setLocalSalaryPartner(income.salaryPartner ? income.salaryPartner.toString() : '');
-  }, [income.salaryMe, income.salaryPartner]);
+  const openSheet = () => {
+    setFormError(null);
+    setNewDate(todayYmd());
+    setSheetOpen(true);
+  };
+
+  const closeSheet = () => {
+    setFormError(null);
+    setSheetOpen(false);
+  };
+
+  const handleToggleRecurring = () => {
+    setNewIsRecurring(prev => {
+      const next = !prev;
+      if (!next) setNewIsSubscription(false);
+      return next;
+    });
+  };
+
+  const handleToggleSubscription = () => {
+    setNewIsSubscription(prev => {
+      const next = !prev;
+      if (next) setNewIsRecurring(true);
+      return next;
+    });
+  };
 
   const handleAdd = async () => {
-    // Say why nothing happened. This used to `return` silently, so a missing
-    // description made the button look dead — no message, nothing in the console.
     const amount = parseFloat(newAmount);
-    if (!newAmount || isNaN(amount) || amount <= 0) {
+    if (!newAmount || Number.isNaN(amount) || amount <= 0) {
       setFormError('Enter an amount greater than zero.');
       return;
     }
@@ -187,10 +230,10 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
 
     const newExpense: Expense = {
       id: newId(),
-      name: newName,
-      amount: amount,
+      name: newName.trim(),
+      amount,
       category: newCategory,
-      vendor: newVendor ? newVendor : undefined,
+      vendor: newVendor.trim() ? newVendor.trim() : undefined,
       date: newDate,
       isRecurring: newIsRecurring,
       recurringFrequency: newIsRecurring ? newRecurringFrequency : undefined,
@@ -203,26 +246,22 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
     setExpenses(updatedExpenses);
     setUndoable({ kind: 'add', expense: newExpense });
 
-    if (onSync) {
-      await onSync({ expenses: updatedExpenses });
-    }
-
-    setFormError(null);
     setNewName('');
     setNewAmount('');
     setNewVendor('');
+    setNewDate(todayYmd());
     setNewOwner('me');
     setNewIsRecurring(false);
     setNewRecurringFrequency('monthly');
     setNewIsSubscription(false);
     setNewIsEssential(false);
+    setSheetOpen(false);
+
+    if (onSync) {
+      await onSync({ expenses: updatedExpenses });
+    }
   };
 
-  /**
-   * Confirming a captured notification. Same path as a manual add — a capture is
-   * an ordinary expense once a human has agreed to it, and only then does it
-   * reach the cloud.
-   */
   const handleAddCaptured = async (expense: Expense) => {
     const updatedExpenses = [...expenses, expense].sort(byDateDesc);
     setExpenses(updatedExpenses);
@@ -234,7 +273,6 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
   const handleDelete = async (id: string) => {
     const removed = expenses.find(e => e.id === id);
     const updatedExpenses = expenses.filter(e => e.id !== id);
-    // Carry the deletion explicitly — the push no longer infers it from absence.
     const deletedExpenseIds = onExpenseDeleted ? onExpenseDeleted(id) : [id];
     setExpenses(updatedExpenses);
     if (removed) setUndoable({ kind: 'delete', expense: removed });
@@ -243,17 +281,6 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
     }
   };
 
-  /**
-   * Reverses the last add or delete.
-   *
-   * Restoring a deletion has to lift the tombstone as well as put the row back.
-   * The two are not interchangeable: `pushToCloud` skips any expense whose id is
-   * in `deletedExpenseIds` precisely so a stale pull cannot resurrect it, so a
-   * restore that left the id behind would show the row on screen while leaving
-   * it `deleted: true` in the cloud — and the next pull would take it away
-   * again. Because the delete is soft, the ordinary upsert (which writes
-   * `deleted: false`) is all that is needed to bring the row properly back.
-   */
   const handleUndo = async () => {
     if (!undoable) return;
     const { kind, expense } = undoable;
@@ -261,7 +288,6 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
 
     if (kind === 'add') {
       await handleDelete(expense.id);
-      // handleDelete offers its own undo; an undone add is not itself undoable.
       setUndoable(null);
       return;
     }
@@ -274,579 +300,483 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
     }
   };
 
-  const handleSaveIncome = async () => {
-    setIsSavingIncome(true);
-    const sMe = parseFloat(localSalaryMe) || 0;
-    const sPart = parseFloat(localSalaryPartner) || 0;
-    const newIncome = { salaryMe: sMe, salaryPartner: sPart };
-    setIncome(newIncome);
-    if (onSync) {
-      await onSync({ income: newIncome });
-    }
-    setIsSavingIncome(false);
-  };
-
   const ownerScopedExpenses = useMemo(
     () => expenses.filter(e => matchesOwner(e, ownerFilter)),
-    [expenses, ownerFilter]
+    [expenses, ownerFilter],
   );
 
-  /**
-   * What the Breakdown card and Weekly Trends count.
-   *
-   * Recurring rows are excluded from BOTH, and consistently so. Tapping a
-   * category bar has to open a sheet that sums to the bar — a €912 Housing bar
-   * opening a €12 list would be worse than either number alone.
-   */
   const oneOff = useMemo(() => oneOffExpenses(ownerScopedExpenses), [ownerScopedExpenses]);
-  const today = useToday();
 
   const filteredExpenses = useMemo(
     () => withinSpan(oneOff, timeSpan, today),
-    [oneOff, timeSpan, today]
+    [oneOff, timeSpan, today],
   );
 
-  // Calendar weeks over the full history, not the chip-filtered slice: a 7D chip
-  // would otherwise zero every bar but the last and make the chart unreadable.
-  const weeklyChartData = useMemo(() => weeklyTotals(expenses, today, 4), [expenses, today]);
-
-  // The last bucket is the week containing today — `weekBuckets` builds oldest
-  // first and marks it `isCurrent`. Read from the same array the bars render so
-  // the caption under them cannot report a different set of rows: it used to
-  // show `filteredExpenses.length`, i.e. the CHIP period, which on ALL is every
-  // one-off expense on record under a label that says "this week".
-  const thisWeek = weeklyChartData[weeklyChartData.length - 1];
-
-  const chartData = useMemo(() => categoryTotals(filteredExpenses), [filteredExpenses]);
-
-  const periodTotal = filteredExpenses.reduce((sum, item) => sum + item.amount, 0);
-
-  /**
-   * The open category's transactions, newest first.
-   *
-   * Reads `filteredExpenses` — the same list the bars are computed from — so the
-   * list always reconciles with the bar that opened it, and changing the span
-   * re-filters an already-open category rather than going stale.
-   */
-  const drilldownItems = useMemo(
-    () => (drilldown ? [...filteredExpenses.filter(e => e.category === drilldown)].sort(byDateDesc) : []),
-    [drilldown, filteredExpenses]
+  const periodTotal = useMemo(
+    () => filteredExpenses.reduce((sum, item) => sum + item.amount, 0),
+    [filteredExpenses],
   );
-  const totalIncome = income.salaryMe + income.salaryPartner;
 
-  const recentExpenses = useMemo(() => {
-    return [...ownerScopedExpenses].sort(byDateDesc).slice(0, 8);
-  }, [ownerScopedExpenses]);
+  const chartData = useMemo(
+    () => [...categoryTotals(filteredExpenses)].sort((a, b) => b.value - a.value),
+    [filteredExpenses],
+  );
 
-  // Recurring expenses, split the way the design does: name/category-heuristic
-  // subscriptions (Netflix, gym, ...) get their own card, everything else
-  // recurring is a bill. See utils/expenseSummary.ts `isSubscription` — there's
-  // no persisted flag for this yet, so it's inferred every render.
-  const recurringExpensesList = useMemo(() => recurringBills(expenses), [expenses]);
-  const subscriptionsList = useMemo(() => subscriptionExpenses(expenses), [expenses]);
+  const txList = useMemo(
+    () =>
+      filteredExpenses
+        .filter(e => !selectedCategory || e.category === selectedCategory)
+        .sort(byDateDesc),
+    [filteredExpenses, selectedCategory],
+  );
 
-  // Local calendar days. Deriving these from toISOString() made "Today" flip at
-  // 02:00 Berlin rather than at midnight.
-  const formatDate = (dateStr: string) => {
-    if (dateStr === todayYmd()) return 'Today';
-    if (dateStr === localYmd(new Date(Date.now() - 86400000))) return 'Yesterday';
-    return new Date(dateStr + 'T00:00:00').toLocaleDateString(undefined, {
-      month: 'short', day: 'numeric', year: 'numeric',
-    });
+  const recurringExpensesList = useMemo(
+    () => recurringBills(ownerScopedExpenses),
+    [ownerScopedExpenses],
+  );
+  const subscriptionsList = useMemo(
+    () => subscriptionExpenses(ownerScopedExpenses),
+    [ownerScopedExpenses],
+  );
+
+  const recurringMonthlyTotal = useMemo(
+    () => monthlyTotal(recurringExpensesList),
+    [recurringExpensesList],
+  );
+  const subscriptionsMonthlyTotal = useMemo(
+    () => monthlyTotal(subscriptionsList),
+    [subscriptionsList],
+  );
+
+  const formatTxDate = (dateStr: string): string => {
+    if (dateStr === todayStr) return 'TODAY';
+    if (dateStr === yesterdayStr) return 'YESTERDAY';
+    return new Date(`${dateStr}T00:00:00`)
+      .toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      .toUpperCase();
   };
 
-  const catColor = (c: string) =>
-    (CATEGORY_COLORS[c] || CATEGORY_COLORS[ExpenseCategory.OTHER]).stroke;
-
-  const recurringMonthlyTotal = useMemo(() => monthlyTotal(recurringExpensesList), [recurringExpensesList]);
-  const subscriptionsMonthlyTotal = useMemo(() => monthlyTotal(subscriptionsList), [subscriptionsList]);
-
   return (
-    <div className="flex flex-col gap-3 lg:grid lg:grid-cols-2 lg:gap-4 lg:items-start">
-      {/* ── Captured from notifications ──
-          Renders nothing at all when there is nothing waiting and capture is
-          healthy, so the tab is unchanged for anyone not using it. */}
-      {undoable && (
-        /* Spans both columns on desktop and sits first on mobile: a delete can
-           be triggered from the Recent list, either recurring card or the
-           breakdown sheet, and the offer has to be findable from all of them. */
-        <div className="lg:col-span-2 flex items-center justify-between gap-3 rounded-card bg-surface-container-high px-4 py-3">
-          <span className="text-label text-secondary min-w-0 truncate">
-            {undoable.kind === 'add' ? 'Added' : 'Deleted'} “{undoable.expense.name}”
-          </span>
-          <button
-            type="button"
-            onClick={handleUndo}
-            className="flex-none h-9 px-4 rounded-field text-label font-bold text-primary hover:bg-primary/[0.08] transition-colors"
-          >
-            Undo
-          </button>
-        </div>
-      )}
+    <section
+      data-screen-label="Expenses"
+      className="flex flex-col gap-8 pb-24 text-[#0B0B0C]"
+    >
+      <div className="flex flex-col gap-3 empty:hidden">
+        {undoable && (
+          <div className="flex items-center justify-between gap-3 rounded-[14px] bg-white border border-[#EAEAE7] px-4 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+            <span className="text-[13px] text-[#71717A] min-w-0 truncate">
+              {undoable.kind === 'add' ? 'Added' : 'Deleted'} “{undoable.expense.name}”
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void handleUndo();
+              }}
+              className="flex-none inline-flex items-center gap-1.5 h-8 px-3 rounded-[8px] bg-[#F0F0ED] text-[12px] font-medium text-[#0B0B0C] hover:bg-[#E4E4E0] transition-colors cursor-pointer"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              Undo
+            </button>
+          </div>
+        )}
 
-      <AdvanziaInbox
-        onAddExpense={handleAddCaptured}
-        focusKey={captureFocusKey}
-        onFocusHandled={onCaptureFocusHandled}
-      />
-      <HouseholdGmailInbox onAddExpense={handleAddCaptured} />
-      <SparkasseInbox onAddExpense={handleAddCaptured} />
-
-      {/* ── Log expense ── */}
-      <Card className="flex flex-col gap-3">
-        <div>
-          <SectionLabel>Log Expense</SectionLabel>
-          <p className="mt-1 text-label text-secondary opacity-70">Capture a new transaction</p>
-        </div>
-
-        <Input
-          type="number"
-          inputSize="hero"
-          prefix="€"
-          aria-label="Amount"
-          value={newAmount}
-          onChange={e => setNewAmount(e.target.value)}
-          placeholder="0.00"
+        <AdvanziaInbox
+          onAddExpense={handleAddCaptured}
+          focusKey={captureFocusKey}
+          onFocusHandled={onCaptureFocusHandled}
         />
+        <SparkasseInbox onAddExpense={handleAddCaptured} />
+        <HouseholdGmailInbox onAddExpense={handleAddCaptured} />
+      </div>
 
-        <Field label="Category" htmlFor="expense-category">
-          <Select
-            id="expense-category"
-            value={newCategory}
-            onChange={e => setNewCategory(e.target.value as ExpenseCategory)}
-          >
-            {Object.values(ExpenseCategory).map(cat => (
-              <option key={cat} value={cat}>{cat}</option>
-            ))}
-          </Select>
-        </Field>
-
-        <Field label="Description" htmlFor="expense-name">
-          <Input
-            id="expense-name"
-            type="text"
-            value={newName}
-            onChange={e => setNewName(e.target.value)}
-            placeholder="e.g. Weekly Groceries"
-          />
-        </Field>
-
-        <Field label="Vendor / Merchant (optional)" htmlFor="expense-vendor">
-          <Input
-            id="expense-vendor"
-            type="text"
-            value={newVendor}
-            onChange={e => setNewVendor(e.target.value)}
-            placeholder="e.g. REWE, Amazon"
-          />
-        </Field>
-
-        <Field label="Date" htmlFor="expense-date">
-          <Input
-            id="expense-date"
-            type="date"
-            value={newDate}
-            onChange={e => setNewDate(e.target.value)}
-          />
-        </Field>
-
-        <div className="flex flex-col gap-1.5">
-          <FieldLabel className="ml-1">Paid by</FieldLabel>
+      <div className="flex flex-col gap-4">
+        <span className="text-[13px] text-[#71717A]">
+          Spent · {SPAN_LABEL[timeSpan]}
+        </span>
+        <div
+          data-testid="hero-spent"
+          className="text-[48px] font-medium tracking-[-0.045em] leading-none tabular-nums text-[#0B0B0C]"
+        >
+          {formatEuro(periodTotal)}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <ChipGroup
-            aria-label="Paid by"
-            value={newOwner}
-            onChange={setNewOwner}
-            options={OWNER_OPTIONS}
+            aria-label="Time span"
+            value={timeSpan}
+            onChange={setTimeSpan}
+            options={SPAN_OPTIONS}
+          />
+          <ChipGroup
+            aria-label="Filter by owner"
+            value={ownerFilter}
+            onChange={setOwnerFilter}
+            options={OWNER_FILTER_OPTIONS}
           />
         </div>
+      </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <ToggleButton
-            on={newIsRecurring}
-            onClick={() => setNewIsRecurring(!newIsRecurring)}
-            icon="autorenew"
-          >
-            {newIsRecurring ? 'Recurring' : 'One-time'}
-          </ToggleButton>
-          <ToggleButton
-            on={newIsEssential}
-            onClick={() => setNewIsEssential(!newIsEssential)}
-            icon="verified"
-            accent="positive"
-          >
-            {newIsEssential ? 'Essential' : 'Non-essential'}
-          </ToggleButton>
+      <div className="flex flex-col gap-3">
+        <div className="flex justify-between items-baseline">
+          <h2 className="m-0 text-[15px] font-medium tracking-[-0.01em] whitespace-nowrap flex-none">
+            By category
+          </h2>
+          {selectedCategory && (
+            <button
+              type="button"
+              onClick={() => setSelectedCategory(null)}
+              className="border-0 bg-transparent p-0 text-[12px] text-[#71717A] hover:text-[#0B0B0C] cursor-pointer"
+            >
+              Clear filter
+            </button>
+          )}
         </div>
 
-        {newIsRecurring && (
+        {chartData.length === 0 ? (
+          <div className="flex flex-col gap-2">
+            <div className="h-[6px] rounded-[3px] bg-[#F0F0ED]" aria-hidden="true" />
+            <p className="text-[13px] text-[#A1A1AA] py-2">No spending in this period.</p>
+          </div>
+        ) : (
           <>
-            <Field label="Frequency" htmlFor="expense-frequency">
-              <Select
-                id="expense-frequency"
-                value={newRecurringFrequency}
-                onChange={e => setNewRecurringFrequency(e.target.value as RecurringFrequency)}
-              >
-                <option value="weekly">Weekly</option>
-                <option value="bi-weekly">Bi-weekly</option>
-                <option value="monthly">Monthly</option>
-                <option value="quarterly">Quarterly</option>
-                <option value="yearly">Yearly</option>
-              </Select>
-            </Field>
-
-            {/* Which of the two cards this lands on. Stated, not guessed: the
-                inference it replaces splits on a name regex, which put two
-                identical €63 Transport commitments on opposite cards because
-                one was called "DB ticket" and the other "Subscription". It is
-                also the only way to have a WEEKLY subscription — the fallback's
-                cadence branch can only ever say monthly. */}
-            <FieldLabel>Type</FieldLabel>
-            <div className="grid grid-cols-2 gap-3">
-              <ToggleButton
-                on={!newIsSubscription}
-                onClick={() => setNewIsSubscription(false)}
-                icon="receipt_long"
-              >
-                Bill
-              </ToggleButton>
-              <ToggleButton
-                on={newIsSubscription}
-                onClick={() => setNewIsSubscription(true)}
-                icon="subscriptions"
-              >
-                Subscription
-              </ToggleButton>
+            <div className="flex h-[6px] rounded-[3px] overflow-hidden gap-[2px]">
+              {chartData.map(c => (
+                <div
+                  key={c.name}
+                  style={{
+                    flex: c.value,
+                    backgroundColor: CATEGORY_HEX[c.name] ?? CATEGORY_HEX[ExpenseCategory.OTHER],
+                    opacity: selectedCategory && selectedCategory !== c.name ? 0.2 : 1,
+                  }}
+                />
+              ))}
+            </div>
+            <div className="flex flex-col border-t border-[#EAEAE7]">
+              {chartData.map(c => {
+                const pct = Math.round((c.value / (periodTotal || 1)) * 100);
+                const active = selectedCategory === c.name;
+                const dimmed = selectedCategory !== null && !active;
+                return (
+                  <button
+                    key={c.name}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSelectedCategory(active ? null : c.name)}
+                    className={`grid grid-cols-[auto_1fr_auto_auto] items-center gap-3 py-3 border-0 border-b border-[#EAEAE7] bg-transparent cursor-pointer text-left transition-opacity ${
+                      dimmed ? 'opacity-40' : 'opacity-100'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="w-2 h-2 rounded-[2px] flex-none"
+                      style={{
+                        backgroundColor:
+                          CATEGORY_HEX[c.name] ?? CATEGORY_HEX[ExpenseCategory.OTHER],
+                      }}
+                    />
+                    <span className="text-[14px] text-[#0B0B0C]">{c.name}</span>
+                    <span className="font-mono text-[11px] text-[#A1A1AA] tabular-nums">
+                      {pct}%
+                    </span>
+                    <span className="text-[14px] text-[#0B0B0C] tabular-nums min-w-[72px] text-right">
+                      {formatEuro(c.value)}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </>
         )}
+      </div>
 
-        <FormError>{formError}</FormError>
-
-        <PrimaryButton onClick={handleAdd}>Add Expense</PrimaryButton>
-      </Card>
-
-      {/* ── Recurring Expenses ── */}
-      <Card>
-        <div className="flex justify-between items-center mb-3">
-          <SectionLabel>Recurring Expenses</SectionLabel>
-          <span className="text-label font-bold tabular-nums text-primary">
-            €{recurringMonthlyTotal.toFixed(2)}
+      <div className="flex flex-col gap-3" data-testid="recurring-section">
+        <div className="flex justify-between items-baseline">
+          <h2 className="m-0 text-[15px] font-medium tracking-[-0.01em] whitespace-nowrap flex-none">
+            Recurring
+          </h2>
+          <span className="text-[13px] text-[#71717A] tabular-nums">
+            {formatEuro(recurringMonthlyTotal)}/mo
           </span>
         </div>
-        <div className="flex flex-col">
+        <div className="bg-white border border-[#EAEAE7] rounded-[14px] px-4 py-1">
           {recurringExpensesList.length === 0 ? (
-            <EmptyState icon="autorenew">No recurring expenses.</EmptyState>
+            <p className="py-4 text-[13px] text-[#A1A1AA]">No recurring bills.</p>
           ) : (
-            recurringExpensesList.map((expense, i, arr) => (
-              <RecurringRow key={expense.id} expense={expense} tone="primary" divider={i < arr.length - 1} onDelete={handleDelete} />
+            recurringExpensesList.map((expense, i) => (
+              <RecurringRow
+                key={expense.id}
+                expense={expense}
+                divider={i > 0}
+                onDelete={id => {
+                  void handleDelete(id);
+                }}
+              />
             ))
           )}
         </div>
-        <p className="mt-3 text-label text-secondary opacity-70 italic">amounts shown per month</p>
-      </Card>
+      </div>
 
-      {/* ── Subscriptions ── */}
-      <Card>
-        <div className="flex justify-between items-center mb-3">
-          <SectionLabel>Subscriptions</SectionLabel>
-          <span className="text-label font-bold tabular-nums text-tertiary">
-            €{subscriptionsMonthlyTotal.toFixed(2)}
+      <div className="flex flex-col gap-3" data-testid="subscriptions-section">
+        <div className="flex justify-between items-baseline">
+          <h2 className="m-0 text-[15px] font-medium tracking-[-0.01em] whitespace-nowrap flex-none">
+            Subscriptions
+          </h2>
+          <span className="text-[13px] text-[#71717A] tabular-nums">
+            {formatEuro(subscriptionsMonthlyTotal)}/mo
           </span>
         </div>
-        <div className="flex flex-col">
+        <div className="bg-white border border-[#EAEAE7] rounded-[14px] px-4 py-1">
           {subscriptionsList.length === 0 ? (
-            <EmptyState icon="subscriptions">No subscriptions.</EmptyState>
+            <p className="py-4 text-[13px] text-[#A1A1AA]">No subscriptions.</p>
           ) : (
-            subscriptionsList.map((expense, i, arr) => (
-              <RecurringRow key={expense.id} expense={expense} tone="tertiary" divider={i < arr.length - 1} onDelete={handleDelete} />
+            subscriptionsList.map((expense, i) => (
+              <RecurringRow
+                key={expense.id}
+                expense={expense}
+                divider={i > 0}
+                onDelete={id => {
+                  void handleDelete(id);
+                }}
+              />
             ))
           )}
         </div>
         {subscriptionsList.length > 0 && (
-          <p className="mt-3 text-label text-secondary opacity-70">
-            {subscriptionsList.length} active · €{(subscriptionsMonthlyTotal * 12).toFixed(2)} per year
+          <p className="text-[12px] text-[#A1A1AA] tabular-nums">
+            {subscriptionsList.length} active · {formatEuro(subscriptionsMonthlyTotal * 12)} per year
           </p>
         )}
-      </Card>
+      </div>
 
-      {/* ── Breakdown ── */}
-      <Card className="pr-11 relative">
-        <div className="flex flex-wrap justify-between items-center gap-2 mb-5">
-          <div>
-            <h2 className="text-title font-bold">Breakdown</h2>
-            <p className="text-label text-secondary opacity-70">
-              {breakdownCollapsed
-                ? `€${periodTotal.toLocaleString(undefined, { maximumFractionDigits: 0 })} total spent · ${chartData.length} categor${chartData.length === 1 ? 'y' : 'ies'}`
-                : 'One-off spending'}
-            </p>
-          </div>
-          {!breakdownCollapsed && (
-            <div className="flex flex-wrap items-center gap-2">
-              <ChipGroup
-                aria-label="Filter Breakdown by owner"
-                value={ownerFilter}
-                onChange={setOwnerFilter}
-                options={OWNER_FILTER_OPTIONS}
-              />
-              <ChipGroup
-                aria-label="Time span"
-                value={timeSpan}
-                onChange={setTimeSpan}
-                options={[
-                  { value: '7d' as TimeSpan, label: '7D' },
-                  { value: '30d' as TimeSpan, label: '30D' },
-                  { value: '90d' as TimeSpan, label: '90D' },
-                  { value: 'all' as TimeSpan, label: 'ALL' },
-                ]}
-              />
-            </div>
-          )}
+      <div className="flex flex-col gap-3" data-testid="transactions-section">
+        <div className="flex justify-between items-baseline">
+          <h2 className="m-0 text-[15px] font-medium tracking-[-0.01em] whitespace-nowrap flex-none">
+            {selectedCategory ?? 'Transactions'}
+          </h2>
+          <span className="font-mono text-[11px] text-[#A1A1AA] tabular-nums">
+            {txList.length}
+          </span>
         </div>
-        <div className="absolute top-3.5 right-2.5">
-          <CollapseToggle
-            collapsed={breakdownCollapsed}
-            onClick={() => setBreakdownCollapsed(v => !v)}
-            label="Breakdown"
-          />
-        </div>
-
-        {!breakdownCollapsed && <>
-        <div className="flex justify-center mb-5">
-          <Donut
-            size={192}
-            segments={chartData.map(d => ({ label: d.name, value: d.value, color: catColor(d.name) }))}
-            label="One-off spend"
-            value={`€${periodTotal.toLocaleString(undefined, { maximumFractionDigits: 0 })}`}
-          />
-        </div>
-
-        <div className="flex flex-col gap-3">
-          {chartData.length === 0 ? (
-            <EmptyState icon="donut_small">No data for this period.</EmptyState>
+        <div className="flex flex-col border-t border-[#EAEAE7]">
+          {txList.length === 0 ? (
+            <p className="py-6 text-[13px] text-[#A1A1AA]">No transactions yet.</p>
           ) : (
-            chartData.map(d => {
-              const pct = periodTotal > 0 ? (d.value / periodTotal) * 100 : 0;
-              const open = drilldown === d.name;
-              return (
-                <div key={d.name} className="flex flex-col">
-                  {/* The bar is the control: tapping it expands this category in place. */}
+            txList.map(expense => (
+              <div
+                key={expense.id}
+                className="grid grid-cols-[52px_1fr_auto] gap-3 items-center py-3 border-b border-[#EAEAE7] group"
+              >
+                <span className="font-mono text-[11px] text-[#A1A1AA] tabular-nums">
+                  {formatTxDate(expense.date)}
+                </span>
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[14px] text-[#0B0B0C] truncate">
+                      {expense.name}
+                    </span>
+                    {expense.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
+                  </div>
+                  <span className="text-[12px] text-[#A1A1AA] truncate">
+                    {expense.category}
+                    {expense.vendor ? ` · ${expense.vendor}` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 flex-none">
+                  <span className="text-[14px] text-[#0B0B0C] tabular-nums">
+                    {formatEuro(expense.amount)}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setDrilldown(open ? null : d.name)}
-                    aria-expanded={open}
-                    aria-label={`${d.name}, €${d.value.toFixed(2)} — ${open ? 'hide' : 'show'} transactions`}
-                    className={`flex flex-col gap-1.5 text-left rounded-lg p-1.5 -m-1.5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${open ? 'bg-primary/[0.06]' : 'hover:bg-primary/[0.06]'}`}
+                    onClick={() => {
+                      void handleDelete(expense.id);
+                    }}
+                    aria-label={`Delete ${expense.name}`}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg text-[#A1A1AA] hover:text-[#DC2626] hover:bg-[rgba(220,38,38,0.06)] transition-colors md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 cursor-pointer"
                   >
-                    <div className="flex justify-between items-center text-caption w-full">
-                      <span className="flex items-center gap-2 font-medium">
-                        <span
-                          className="material-symbols-outlined text-secondary transition-transform duration-200 inline-block"
-                          style={{ fontSize: 16, lineHeight: 1, transform: `rotate(${open ? 0 : -90}deg)` }}
-                          aria-hidden="true"
-                        >
-                          expand_more
-                        </span>
-                        <Dot color={catColor(d.name)} />
-                        {d.name}
-                      </span>
-                      <span className="flex items-center gap-2">
-                        <span className="text-secondary tabular-nums">€{d.value.toFixed(2)}</span>
-                        <span className="text-secondary font-bold tabular-nums">{pct.toFixed(0)}%</span>
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full bg-surface-container-highest rounded-full overflow-hidden">
-                      <div
-                        className="h-full rounded-full"
-                        style={{ width: `${pct}%`, backgroundColor: catColor(d.name) }}
-                      />
-                    </div>
+                    <Trash2 size={14} aria-hidden="true" />
                   </button>
-
-                  {open && (
-                    <div className="mt-2 ml-2 pl-3 border-l-2 border-outline-variant/40 flex flex-col">
-                      {drilldownItems.length === 0 ? (
-                        <p className="text-label text-secondary opacity-70 py-2">
-                          Nothing in {SPAN_LABEL[timeSpan]}.
-                        </p>
-                      ) : (
-                        <>
-                          {drilldownItems.map(item => (
-                            <div
-                              key={item.id}
-                              className="flex justify-between items-center gap-2 min-h-[44px] py-1"
-                            >
-                              <span className="min-w-0">
-                                <span className="flex items-center gap-1.5 min-w-0">
-                                  <span className="block truncate text-caption font-semibold">{item.name}</span>
-                                  {item.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
-                                </span>
-                                <span className="block text-label text-secondary opacity-70">
-                                  {formatDate(item.date)}
-                                  {item.vendor ? ` · ${item.vendor}` : ''}
-                                </span>
-                              </span>
-                              <span className="text-caption font-bold tabular-nums whitespace-nowrap">
-                                €{item.amount.toFixed(2)}
-                              </span>
-                            </div>
-                          ))}
-                          <p className="text-label text-secondary opacity-70 pt-2">
-                            {drilldownItems.length} transaction{drilldownItems.length === 1 ? '' : 's'} · {SPAN_LABEL[timeSpan]}
-                          </p>
-                        </>
-                      )}
-                    </div>
-                  )}
                 </div>
-              );
-            })
+              </div>
+            ))
           )}
         </div>
-        </>}
-      </Card>
+      </div>
 
+      <button
+        type="button"
+        onClick={openSheet}
+        className="fixed right-5 bottom-[88px] md:bottom-8 z-30 h-11 border-0 rounded-full bg-[#0B0B0C] text-[#FAFAF9] pl-3.5 pr-[18px] flex items-center gap-1.5 text-[14px] font-medium whitespace-nowrap cursor-pointer shadow-[0_4px_16px_rgba(0,0,0,0.12)] hover:bg-[#27272A] transition-colors"
+      >
+        <Plus size={18} aria-hidden="true" />
+        Log expense
+      </button>
 
-      {/* ── Recent ── */}
-      <Card className="pr-11 relative">
-        {/* No "Clear Cache" here any more. The cloud is the source of truth, so
-            a button that emptied local state only ever produced a screen full
-            of zeroes until the next pull — it looked exactly like data loss. */}
-        <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
-          <div className="flex items-center gap-2">
-            <SectionLabel>Recent</SectionLabel>
-            <span className="text-label text-secondary tabular-nums">
-              {recentExpenses.length} most recent
-            </span>
-          </div>
-          {!recentCollapsed && (
-            <ChipGroup
-              aria-label="Filter Recent by owner"
-              value={ownerFilter}
-              onChange={setOwnerFilter}
-              options={OWNER_FILTER_OPTIONS}
-            />
-          )}
-        </div>
-        <div className="absolute top-3.5 right-2.5">
-          <CollapseToggle
-            collapsed={recentCollapsed}
-            onClick={() => setRecentCollapsed(v => !v)}
-            label="Recent"
+      {sheetOpen && (
+        <>
+          <div
+            aria-hidden="true"
+            onClick={closeSheet}
+            className="fixed inset-0 bg-[rgba(11,11,12,0.25)] z-40 animate-scrim-in"
           />
-        </div>
-        {!recentCollapsed && (
-        <div className="flex flex-col">
-          {recentExpenses.length === 0 ? (
-            <EmptyState icon="receipt_long">No transactions yet.</EmptyState>
-          ) : (
-            recentExpenses.map((expense, i) => {
-              const colors = CATEGORY_COLORS[expense.category] || CATEGORY_COLORS[ExpenseCategory.OTHER];
-              return (
-                <ListRow
-                  key={expense.id}
-                  divider={i < recentExpenses.length - 1}
-                  className="h-[60px] group"
-                >
-                  <span className="flex items-center gap-3 min-w-0">
-                    <span className="w-10 h-10 rounded-field bg-surface-container-high flex items-center justify-center flex-none">
-                      {expense.isRecurring
-                        ? <Repeat size={16} className="text-primary" />
-                        : <span className={`text-caption font-bold ${colors.text}`}>
-                            {expense.category.slice(0, 2).toUpperCase()}
-                          </span>}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="flex items-center gap-1.5 min-w-0">
-                        <span className="block text-body font-medium truncate">{expense.name}</span>
-                        {expense.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
-                      </span>
-                      <span className="block mt-0.5 text-label text-secondary tabular-nums">
-                        {formatDate(expense.date)}
-                      </span>
-                    </span>
-                  </span>
-                  <span className="flex items-center gap-2 flex-none">
-                    <span className="text-body font-bold tabular-nums text-negative">
-                      -€{expense.amount.toFixed(2)}
-                    </span>
-                    <button
-                      onClick={() => handleDelete(expense.id)}
-                      aria-label={`Delete ${expense.name}`}
-                      className="w-11 h-11 flex items-center justify-center text-secondary hover:text-negative transition-colors md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </span>
-                </ListRow>
-              );
-            })
-          )}
-        </div>
-        )}
-      </Card>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Log expense"
+            className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[20px] z-50 bg-[#FAFAF9] rounded-t-[20px] px-5 pt-3 pb-7 app-sheet-safe shadow-[0_-8px_32px_rgba(0,0,0,0.16)] max-h-[90vh] overflow-y-auto app-scroll flex flex-col gap-5 animate-sheet-in"
+          >
+            <div
+              className="w-9 h-1 rounded-[2px] bg-[#E4E4E0] self-center md:hidden"
+              aria-hidden="true"
+            />
+            <div className="flex justify-between items-center">
+              <h2 className="m-0 text-[17px] font-medium tracking-[-0.01em] text-[#0B0B0C]">
+                Log expense
+              </h2>
+              <button
+                type="button"
+                onClick={closeSheet}
+                aria-label="Close"
+                className="border-0 bg-transparent p-1 text-[#71717A] hover:text-[#0B0B0C] cursor-pointer"
+              >
+                <X size={20} aria-hidden="true" />
+              </button>
+            </div>
 
-      {/* ── Weekly trends ── */}
-      <Card>
-        <SectionLabel>Weekly Trends</SectionLabel>
-        <p className="mt-1 mb-4 text-label text-secondary opacity-70">
-          One-off spending, Monday to Sunday
-        </p>
-        <ColumnChart
-          color="#c1c1ff"
-          columns={weeklyChartData.map(w => ({
-            label: w.label,
-            value: w.amount,
-            caption: `€${w.amount.toFixed(0)}`,
-            highlight: w.isCurrent,
-          }))}
-        />
-        <div className="mt-4 pt-4 border-t border-outline-variant/12 flex justify-between items-center">
-          <span className="flex items-center gap-2">
-            <Dot color="#c1c1ff" />
-            <span className="text-label text-secondary">This week so far</span>
-          </span>
-          <span className="text-label text-secondary tabular-nums">
-            {thisWeek.count} transaction{thisWeek.count === 1 ? '' : 's'}
-          </span>
-        </div>
-      </Card>
+            <div className="flex items-baseline gap-1 border-b border-[#EAEAE7] pb-3">
+              <span className="text-[32px] font-medium text-[#A1A1AA]">€</span>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="any"
+                aria-label="Amount"
+                placeholder="0.00"
+                value={newAmount}
+                onChange={e => setNewAmount(e.target.value)}
+                className="flex-1 min-w-0 border-0 bg-transparent outline-none p-0 text-[40px] font-medium tracking-[-0.04em] tabular-nums text-[#0B0B0C] placeholder:text-[#A1A1AA] focus:ring-0"
+              />
+            </div>
 
-      {/* ── Monthly income ── */}
-      <Card accent>
-        <div className="flex justify-between items-start mb-4">
-          <div>
-            <FieldLabel>Monthly Income</FieldLabel>
-            <p className="mt-2 text-num-sm font-bold tabular-nums">
-              €{totalIncome.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </p>
+            <input
+              type="text"
+              aria-label="Description"
+              placeholder="Description"
+              value={newName}
+              onChange={e => setNewName(e.target.value)}
+              className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[15px] bg-white text-[#0B0B0C] placeholder:text-[#A1A1AA] outline-none focus:border-[#0B0B0C] focus:ring-0"
+            />
+
+            <div
+              role="group"
+              aria-label="Category"
+              className="flex flex-wrap gap-2"
+            >
+              {Object.values(ExpenseCategory).map(cat => {
+                const active = newCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setNewCategory(cat)}
+                    className={`rounded-full px-3.5 py-[7px] text-[13px] border cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#0B0B0C] text-[#FAFAF9] border-[#0B0B0C]'
+                        : 'bg-white text-[#0B0B0C] border-[#E4E4E0] hover:border-[#0B0B0C]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[14px] text-[#0B0B0C]">Paid by</span>
+              <ChipGroup
+                aria-label="Paid by"
+                value={newOwner}
+                onChange={setNewOwner}
+                options={OWNER_OPTIONS}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <input
+                id="expense-date"
+                type="date"
+                aria-label="Date"
+                value={newDate}
+                onChange={e => setNewDate(e.target.value)}
+                className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[13px] bg-white text-[#0B0B0C] tabular-nums outline-none focus:border-[#0B0B0C] focus:ring-0"
+              />
+              <input
+                id="expense-vendor"
+                type="text"
+                aria-label="Vendor"
+                placeholder="Vendor (optional)"
+                value={newVendor}
+                onChange={e => setNewVendor(e.target.value)}
+                className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[13px] bg-white text-[#0B0B0C] placeholder:text-[#A1A1AA] outline-none focus:border-[#0B0B0C] focus:ring-0"
+              />
+            </div>
+
+            <div className="flex flex-col border-t border-[#EAEAE7]">
+              <SwitchRow
+                label="Recurring monthly"
+                checked={newIsRecurring}
+                onToggle={handleToggleRecurring}
+              />
+
+              {newIsRecurring && (
+                <div className="flex items-center justify-between gap-3 py-2.5 border-b border-[#EAEAE7]">
+                  <label
+                    htmlFor="expense-frequency"
+                    className="text-[13px] text-[#71717A]"
+                  >
+                    Frequency
+                  </label>
+                  <Select
+                    id="expense-frequency"
+                    value={newRecurringFrequency}
+                    onChange={e =>
+                      setNewRecurringFrequency(e.target.value as RecurringFrequency)
+                    }
+                    className="!w-auto min-w-[140px] !h-9 !text-[13px]"
+                  >
+                    <option value="weekly">Weekly</option>
+                    <option value="bi-weekly">Bi-weekly</option>
+                    <option value="monthly">Monthly</option>
+                    <option value="quarterly">Quarterly</option>
+                    <option value="yearly">Yearly</option>
+                  </Select>
+                </div>
+              )}
+
+              <SwitchRow
+                label="Subscription"
+                checked={newIsSubscription}
+                onToggle={handleToggleSubscription}
+              />
+              <SwitchRow
+                label="Essential"
+                checked={newIsEssential}
+                onToggle={() => setNewIsEssential(prev => !prev)}
+              />
+            </div>
+
+            <FormError>{formError}</FormError>
+
+            <button
+              type="button"
+              onClick={() => {
+                void handleAdd();
+              }}
+              className="h-12 w-full border-0 rounded-[12px] bg-[#0B0B0C] text-[#FAFAF9] text-[15px] font-medium cursor-pointer hover:bg-[#27272A] transition-colors"
+            >
+              Save
+            </button>
           </div>
-          <IconBox icon="payments" />
-        </div>
-        <div className="grid grid-cols-2 gap-3 mb-3">
-          <Field label="My Salary" htmlFor="salary-me">
-            <Input
-              id="salary-me"
-              type="number"
-              value={localSalaryMe}
-              onChange={e => setLocalSalaryMe(e.target.value)}
-              placeholder="0.00"
-            />
-          </Field>
-          <Field label="Partner" htmlFor="salary-partner">
-            <Input
-              id="salary-partner"
-              type="number"
-              value={localSalaryPartner}
-              onChange={e => setLocalSalaryPartner(e.target.value)}
-              placeholder="0.00"
-            />
-          </Field>
-        </div>
-        <PrimaryButton onClick={handleSaveIncome} disabled={isSavingIncome}>
-          {isSavingIncome ? 'Saving...' : 'Save Income'}
-        </PrimaryButton>
-      </Card>
-
-    </div>
+        </>
+      )}
+    </section>
   );
 };

@@ -1,30 +1,34 @@
 import React, { useState } from 'react';
-import { Expense, ExpenseCategory } from '../types';
+import { X } from 'lucide-react';
+import { Expense, ExpenseCategory, ExpenseOwner } from '../types';
 import { isAddable } from '../utils/sparkasseEmail';
 import { recallLocalMerchant, learnMerchant } from '../services/advanziaCapture';
 import { newId } from '../utils/id';
 import type { SparkasseItem } from '../services/sparkasseCapture';
-import { Field, FormError, GhostButton, Input, PrimaryButton, SectionLabel, Select } from './ui';
+import {
+  ChipGroup,
+  Field,
+  FormError,
+  GhostButton,
+  Input,
+  Pill,
+  PrimaryButton,
+  Select,
+} from './ui';
 import { berlinYmd } from '../utils/expenseDate';
 
 /**
  * Turning a captured Kartenumsatz into an expense.
  *
- * INVARIANT: this is one of exactly two places in the app where a capture
- * becomes money — the other is the ReviewSheet inside AdvanziaInbox.tsx. It is
- * duplicated rather than shared because that one is module-local and not
- * exported, and the Advanzia path is not being modified. If you change a
- * money-handling rule here, check whether the other needs it too.
- *
  * `incoming` and `settlement` items reach this sheet for READING only. They
  * have no save control at all — absent, not disabled — so there is no code path
  * from them to an Expense.
- *
- * No LLM call, unlike the Advanzia sheet. Counterparties here are creditors,
- * standing orders and PEOPLE; the merchant-guess prompt is written for card
- * acquirer descriptors and would confidently turn a person into a business,
- * which structured output cannot catch because the result is well-formed.
  */
+
+const OWNER_OPTIONS: { value: ExpenseOwner; label: string }[] = [
+  { value: 'me', label: 'Me' },
+  { value: 'partner', label: 'Partner' },
+];
 
 export const SparkasseReview: React.FC<{
   item: SparkasseItem;
@@ -41,15 +45,13 @@ export const SparkasseReview: React.FC<{
     remembered?.category ?? ExpenseCategory.OTHER,
   );
   const [date, setDate] = useState(berlinYmd(item.postedAt));
+  const [owner, setOwner] = useState<ExpenseOwner>(item.owner ?? 'me');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const addable = isAddable(line.kind);
 
   const save = async () => {
-    // Same parsing as the Advanzia sheet: this UI is German, so a comma decimal
-    // separator is the ordinary way to type an amount and `Number` would make
-    // NaN of it. Non-finite and non-positive are still refused.
     const value = parseFloat(amount.replace(',', '.'));
     if (!Number.isFinite(value) || value <= 0) {
       setError('Bitte einen gültigen Betrag eingeben.');
@@ -66,9 +68,8 @@ export const SparkasseReview: React.FC<{
         category,
         date,
         isRecurring: false,
-        // Keep the bank's own string, exactly as the Advanzia path keeps the
-        // acquirer descriptor. It is the only audit trail back to the email.
         vendor: line.counterparty,
+        owner,
       });
       learnMerchant(line.counterparty, { name: finalName, category });
     } catch {
@@ -79,37 +80,63 @@ export const SparkasseReview: React.FC<{
 
   return (
     <>
-      <div aria-hidden="true" className="fixed inset-0 bg-[rgba(13,14,18,0.6)] z-40" />
+      <div
+        aria-hidden="true"
+        onClick={onCancel}
+        className="fixed inset-0 bg-[rgba(11,11,12,0.25)] z-40 animate-scrim-in"
+      />
       <div
         role="dialog"
         aria-modal="true"
         aria-label={addable ? 'Umsatz prüfen' : 'Nur zur Information'}
-        className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[420px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-card z-50 bg-surface-container rounded-t-sheet px-4 pt-4 pb-6 app-sheet-safe shadow-[0_-8px_32px_rgba(0,0,0,0.4)] max-h-[85%] overflow-y-auto app-scroll flex flex-col gap-3"
+        className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[20px] z-50 bg-[#FAFAF9] border-t md:border border-[#EAEAE7] rounded-t-[20px] px-5 pt-3 pb-7 app-sheet-safe shadow-[0_-8px_32px_rgba(0,0,0,0.16)] max-h-[88vh] overflow-y-auto app-scroll flex flex-col gap-3.5 animate-sheet-in"
       >
-        <div className="w-9 h-1 rounded-full bg-outline-variant mx-auto md:hidden" aria-hidden="true" />
+        <div
+          className="w-9 h-1 rounded-full bg-[#E4E4E0] mx-auto md:hidden"
+          aria-hidden="true"
+        />
 
-        <SectionLabel>{addable ? 'Umsatz prüfen' : 'Nur zur Information'}</SectionLabel>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="m-0 text-[17px] font-medium tracking-[-0.01em] text-[#0B0B0C] truncate">
+              {addable ? 'Umsatz prüfen' : 'Nur zur Information'}
+            </h2>
+            {item.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label="Schließen"
+            className="border-0 bg-transparent p-1 text-[#71717A] hover:text-[#0B0B0C] cursor-pointer"
+          >
+            <X size={20} aria-hidden="true" />
+          </button>
+        </div>
 
         {line.kind === 'incoming' && (
-          <p className="text-label text-secondary opacity-70">
+          <p className="text-[12px] text-[#71717A] m-0">
             Geldeingang — wird nicht als Ausgabe erfasst.
           </p>
         )}
         {line.kind === 'settlement' && (
-          <p className="text-label text-secondary opacity-70">
+          <p className="text-[12px] text-[#71717A] m-0">
             Abrechnung der Advanzia-Kreditkarte. Die einzelnen Zahlungen wurden bereits
             über die Benachrichtigungen erfasst — nicht noch einmal hinzufügen.
           </p>
         )}
         {line.kind === 'flagged' && line.reason && (
-          <p className="text-label text-negative">Bitte prüfen: {line.reason}</p>
+          <p className="text-[12px] font-medium text-[#DC2626] m-0">
+            Bitte prüfen: {line.reason}
+          </p>
         )}
         {item.possibleDuplicateOf && (
-          <p className="text-label text-negative">Möglicherweise doppelt.</p>
+          <p className="text-[12px] font-medium text-[#DC2626] m-0">
+            Möglicherweise doppelt.
+          </p>
         )}
 
         {/* The raw line is always visible — the parser is never the last word. */}
-        <p className="text-label text-secondary p-3 rounded-field bg-surface-container-highest/30 whitespace-pre-wrap">
+        <p className="font-mono text-[12px] text-[#71717A] p-3 rounded-[10px] bg-white border border-[#EAEAE7] whitespace-pre-wrap m-0">
           {line.raw}
         </p>
 
@@ -138,7 +165,9 @@ export const SparkasseReview: React.FC<{
                 onChange={e => setCategory(e.target.value as ExpenseCategory)}
               >
                 {Object.values(ExpenseCategory).map(c => (
-                  <option key={c} value={c}>{c}</option>
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
                 ))}
               </Select>
             </Field>
@@ -150,17 +179,26 @@ export const SparkasseReview: React.FC<{
                 onChange={e => setDate(e.target.value)}
               />
             </Field>
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <span className="text-[13px] font-medium text-[#0B0B0C]">Paid by</span>
+              <ChipGroup
+                aria-label="Paid by"
+                value={owner}
+                onChange={setOwner}
+                options={OWNER_OPTIONS}
+              />
+            </div>
 
             <FormError>{error}</FormError>
 
             {/* Absent, not disabled, for incoming and settlement. */}
-            <PrimaryButton onClick={save} disabled={saving}>
+            <PrimaryButton onClick={() => { void save(); }} disabled={saving}>
               {saving ? 'Speichern…' : 'Hinzufügen'}
             </PrimaryButton>
           </>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-2.5">
           <GhostButton onClick={onCancel}>Abbrechen</GhostButton>
           <GhostButton onClick={onDismiss}>Verwerfen</GhostButton>
         </div>

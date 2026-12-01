@@ -14,17 +14,14 @@ import {
 } from '../services/householdGmail';
 import { berlinYmd, todayYmd } from '../utils/expenseDate';
 import {
-  Card,
   ChipGroup,
   Field,
   FieldLabel,
   FormError,
   GhostButton,
   Input,
-  ListRow,
   Pill,
   PrimaryButton,
-  SectionLabel,
   Select,
 } from './ui';
 
@@ -132,40 +129,46 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
 
   return (
     <>
-      <div aria-hidden="true" className="fixed inset-0 bg-[rgba(13,14,18,0.6)] z-40" />
+      <div
+        aria-hidden="true"
+        onClick={onCancel}
+        className="fixed inset-0 bg-[rgba(11,11,12,0.25)] z-40 animate-scrim-in"
+      />
       <div
         role="dialog"
         aria-modal="true"
         aria-label={addable ? 'Review Gmail capture' : 'Information only'}
-        className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-card z-50 bg-surface-container rounded-t-sheet px-4 pt-4 pb-6 app-sheet-safe shadow-[0_-8px_32px_rgba(0,0,0,0.4)] max-h-[85%] overflow-y-auto app-scroll flex flex-col gap-3"
+        className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[20px] z-50 bg-[#FAFAF9] border-t md:border border-[#EAEAE7] rounded-t-[20px] px-5 pt-3 pb-7 app-sheet-safe shadow-[0_-8px_32px_rgba(0,0,0,0.16)] max-h-[88vh] overflow-y-auto app-scroll flex flex-col gap-3.5 animate-sheet-in"
       >
-        <div className="w-9 h-1 rounded-full bg-outline-variant mx-auto md:hidden" aria-hidden="true" />
+        <div className="w-9 h-1 rounded-full bg-[#E4E4E0] mx-auto md:hidden" aria-hidden="true" />
 
         <div className="flex items-center justify-between gap-2">
-          <SectionLabel>{addable ? 'Review Gmail capture' : 'Information only'}</SectionLabel>
-          <Pill tone={item.owner === 'partner' ? 'tertiary' : 'primary'}>
+          <h2 className="m-0 text-[17px] font-medium tracking-[-0.01em] text-[#0B0B0C]">
+            {addable ? 'Review Gmail capture' : 'Information only'}
+          </h2>
+          <Pill tone={item.owner === 'partner' ? 'tertiary' : 'neutral'}>
             {item.owner === 'partner' ? 'Partner' : 'Me'}
           </Pill>
         </div>
 
         {item.kind === 'incoming' && (
-          <p className="text-label text-secondary opacity-80">
+          <p className="text-[12px] text-[#71717A] m-0">
             Incoming credit — not logged as an expense.
           </p>
         )}
         {item.kind === 'settlement' && (
-          <p className="text-label text-secondary opacity-80">
+          <p className="text-[12px] text-[#71717A] m-0">
             Credit card settlement — individual card charges are tracked separately.
           </p>
         )}
         {item.kind === 'flagged' && item.reason && (
-          <p className="text-label text-negative flex items-center gap-1.5">
+          <p className="text-[12px] font-medium text-[#DC2626] flex items-center gap-1.5 m-0">
             <AlertCircle size={14} className="flex-none" />
             Please check: {item.reason}
           </p>
         )}
 
-        <p className="text-label text-secondary p-3 rounded-field bg-surface-container-highest/30 whitespace-pre-wrap">
+        <p className="font-mono text-[12px] text-[#71717A] p-3 rounded-[10px] bg-white border border-[#EAEAE7] whitespace-pre-wrap m-0">
           {item.raw_line}
         </p>
 
@@ -308,14 +311,21 @@ export const HouseholdGmailInbox: React.FC<HouseholdGmailInboxProps> = ({ onAddE
 
   return (
     <>
-      <Card className="flex flex-col gap-3">
+      <div className="bg-white border border-[#EAEAE7] rounded-[14px] px-4 py-3.5 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <Mail size={16} className="text-primary flex-none" />
-            <SectionLabel className="truncate">Household Gmail (Sparkasse)</SectionLabel>
+            <Mail size={15} className="text-[#0B0B0C] flex-none" aria-hidden="true" />
+            <h2 className="m-0 text-[14px] font-medium tracking-[-0.01em] text-[#0B0B0C] truncate">
+              Household Gmail (Sparkasse)
+            </h2>
           </div>
-          <GhostButton size="sm" onClick={() => { void handleSync(); }} disabled={syncing}>
-            <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
+          <GhostButton
+            size="sm"
+            onClick={() => { void handleSync(); }}
+            disabled={syncing}
+            className="!h-9 !px-3 !text-[12px]"
+          >
+            <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} aria-hidden="true" />
             {syncing ? 'Syncing…' : 'Sync now'}
           </GhostButton>
         </div>
@@ -328,12 +338,12 @@ export const HouseholdGmailInbox: React.FC<HouseholdGmailInboxProps> = ({ onAddE
               return (
                 <div
                   key={conn.owner}
-                  className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-field bg-surface-container-high text-label"
+                  className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[#F5F5F3] border border-[#EAEAE7] text-[12px]"
                 >
-                  <Pill tone={conn.owner === 'partner' ? 'tertiary' : 'primary'}>
+                  <Pill tone={conn.owner === 'partner' ? 'tertiary' : 'neutral'}>
                     {conn.owner === 'partner' ? 'Partner' : 'Me'}
                   </Pill>
-                  <span className="text-secondary truncate max-w-[200px]">{conn.email}</span>
+                  <span className="text-[#71717A] truncate max-w-[200px]">{conn.email}</span>
                   {failed && <Pill tone="negative">Sync failed</Pill>}
                   {suspicious && <Pill tone="negative">Check wording</Pill>}
                 </div>
@@ -345,25 +355,28 @@ export const HouseholdGmailInbox: React.FC<HouseholdGmailInboxProps> = ({ onAddE
         <FormError>{syncError}</FormError>
 
         {pending.length === 0 ? (
-          <p className="text-label text-secondary opacity-70">
+          <p className="text-[12px] text-[#A1A1AA] m-0">
             No pending Sparkasse captures.
           </p>
         ) : (
-          <div className="flex flex-col">
+          <div className="flex flex-col border-t border-[#F0F0ED]">
             {pending.map((item, idx) => (
-              <ListRow
+              <div
                 key={item.id}
-                divider={idx < pending.length - 1}
-                className="min-h-14 py-2"
+                className={`flex items-center justify-between gap-3 py-2.5 ${
+                  idx < pending.length - 1 ? 'border-b border-[#F0F0ED]' : ''
+                }`}
               >
                 <button
                   type="button"
                   onClick={() => setReviewing(item)}
                   className="flex flex-col gap-1 min-w-0 flex-1 text-left bg-transparent border-0 cursor-pointer p-0"
                 >
-                  <span className="text-body font-medium truncate">{item.counterparty}</span>
+                  <span className="text-[14px] font-medium text-[#0B0B0C] truncate">
+                    {item.counterparty}
+                  </span>
                   <span className="flex gap-1 flex-wrap items-center">
-                    <Pill tone={item.owner === 'partner' ? 'tertiary' : 'primary'}>
+                    <Pill tone={item.owner === 'partner' ? 'tertiary' : 'neutral'}>
                       {item.owner === 'partner' ? 'Partner' : 'Me'}
                     </Pill>
                     <Pill tone="neutral">{formatRelativeTime(item.posted_at)}</Pill>
@@ -372,14 +385,14 @@ export const HouseholdGmailInbox: React.FC<HouseholdGmailInboxProps> = ({ onAddE
                     {item.kind === 'flagged' && <Pill tone="negative">Flagged</Pill>}
                   </span>
                 </button>
-                <span className="text-body font-bold tabular-nums flex-none">
+                <span className="text-[14px] font-medium tabular-nums text-[#0B0B0C] flex-none">
                   {formatCaptureAmount(item)}
                 </span>
-              </ListRow>
+              </div>
             ))}
           </div>
         )}
-      </Card>
+      </div>
 
       {reviewing && (
         <HouseholdCaptureReview
