@@ -31,19 +31,14 @@ const config: CapacitorConfig = {
   },
   plugins: {
     SplashScreen: {
-      // Matches --background (#121317) and the app-shell placeholder React
-      // renders while the session is being restored, so there is no flash of a
-      // different colour between the native splash and the first paint.
-      backgroundColor: '#121317',
-      // Hidden explicitly from services/nativeShell.ts once React has mounted;
-      // auto-hiding on a timer shows a blank frame if the app is slower.
+      backgroundColor: '#FAFAF9',
       launchAutoHide: false,
       androidSpinnerStyle: 'small',
-      spinnerColor: '#c1c1ff',
+      spinnerColor: '#0B0B0C',
     },
     StatusBar: {
-      backgroundColor: '#1a1b20',
-      style: 'DARK',
+      backgroundColor: '#FAFAF9',
+      style: 'LIGHT',
       overlaysWebView: true,
     },
     Keyboard: {
