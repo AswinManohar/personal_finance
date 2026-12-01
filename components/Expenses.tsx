@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Expense, ExpenseCategory, IncomeState, RecurringFrequency } from '../types';
+import { Expense, ExpenseCategory, ExpenseOwner, IncomeState, RecurringFrequency } from '../types';
 import { Trash2, Repeat } from 'lucide-react';
 import {
   Card, ChipGroup, CollapseToggle, ColumnChart, Donut, Dot, EmptyState, Field, FieldLabel,
@@ -13,6 +13,7 @@ import {
   recurringSublabel, subscriptionExpenses, weeklyTotals, withinSpan,
 } from '../utils/expenseSummary';
 import { AdvanziaInbox } from './AdvanziaInbox';
+import { HouseholdGmailInbox } from './HouseholdGmailInbox';
 import { SparkasseInbox } from './SparkasseInbox';
 import { useToday } from './useToday';
 
@@ -91,6 +92,7 @@ const RecurringRow: React.FC<{
             </span>
             {/* Moved off the Savings Hub's recurring list when that card went. */}
             {expense.isEssential && <Pill tone="positive">Essential</Pill>}
+            {expense.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
           </span>
         </span>
       </span>
@@ -110,12 +112,29 @@ const RecurringRow: React.FC<{
   );
 };
 
+type OwnerFilter = 'all' | ExpenseOwner;
+
+const matchesOwner = (expense: Expense, filter: OwnerFilter): boolean =>
+  filter === 'all' ? true : (expense.owner ?? 'me') === filter;
+
+const OWNER_OPTIONS: { value: ExpenseOwner; label: string }[] = [
+  { value: 'me', label: 'Me' },
+  { value: 'partner', label: 'Partner' },
+];
+
+const OWNER_FILTER_OPTIONS: { value: OwnerFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'me', label: 'Me' },
+  { value: 'partner', label: 'Partner' },
+];
+
 export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, income, setIncome, onSync, onExpenseDeleted, onExpenseRestored, captureFocusKey, onCaptureFocusHandled }) => {
   const [newName, setNewName] = useState('');
   const [newAmount, setNewAmount] = useState('');
   const [newCategory, setNewCategory] = useState<ExpenseCategory>(ExpenseCategory.FOOD);
   const [newVendor, setNewVendor] = useState('');
   const [newDate, setNewDate] = useState(todayYmd());
+  const [newOwner, setNewOwner] = useState<ExpenseOwner>('me');
   const [newIsRecurring, setNewIsRecurring] = useState(false);
   const [newRecurringFrequency, setNewRecurringFrequency] = useState<RecurringFrequency>('monthly');
   // Bill unless said otherwise. Only read when `newIsRecurring` — a one-off
@@ -123,6 +142,7 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
   const [newIsSubscription, setNewIsSubscription] = useState(false);
   const [newIsEssential, setNewIsEssential] = useState(false);
   const [timeSpan, setTimeSpan] = useState<TimeSpan>('30d');
+  const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('all');
   const [formError, setFormError] = useState<string | null>(null);
   /**
    * The one action undo can walk back, or null.
@@ -176,6 +196,7 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
       recurringFrequency: newIsRecurring ? newRecurringFrequency : undefined,
       isSubscription: newIsRecurring ? newIsSubscription : undefined,
       isEssential: newIsEssential,
+      owner: newOwner,
     };
 
     const updatedExpenses = [...expenses, newExpense].sort(byDateDesc);
@@ -190,6 +211,7 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
     setNewName('');
     setNewAmount('');
     setNewVendor('');
+    setNewOwner('me');
     setNewIsRecurring(false);
     setNewRecurringFrequency('monthly');
     setNewIsSubscription(false);
@@ -264,6 +286,11 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
     setIsSavingIncome(false);
   };
 
+  const ownerScopedExpenses = useMemo(
+    () => expenses.filter(e => matchesOwner(e, ownerFilter)),
+    [expenses, ownerFilter]
+  );
+
   /**
    * What the Breakdown card and Weekly Trends count.
    *
@@ -271,7 +298,7 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
    * category bar has to open a sheet that sums to the bar — a €912 Housing bar
    * opening a €12 list would be worse than either number alone.
    */
-  const oneOff = useMemo(() => oneOffExpenses(expenses), [expenses]);
+  const oneOff = useMemo(() => oneOffExpenses(ownerScopedExpenses), [ownerScopedExpenses]);
   const today = useToday();
 
   const filteredExpenses = useMemo(
@@ -307,10 +334,9 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
   );
   const totalIncome = income.salaryMe + income.salaryPartner;
 
-  // Grouping expenses for recent list (use all expenses, most recent 8)
   const recentExpenses = useMemo(() => {
-    return [...expenses].sort(byDateDesc).slice(0, 8);
-  }, [expenses]);
+    return [...ownerScopedExpenses].sort(byDateDesc).slice(0, 8);
+  }, [ownerScopedExpenses]);
 
   // Recurring expenses, split the way the design does: name/category-heuristic
   // subscriptions (Netflix, gym, ...) get their own card, everything else
@@ -363,6 +389,7 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
         focusKey={captureFocusKey}
         onFocusHandled={onCaptureFocusHandled}
       />
+      <HouseholdGmailInbox onAddExpense={handleAddCaptured} />
       <SparkasseInbox onAddExpense={handleAddCaptured} />
 
       {/* ── Log expense ── */}
@@ -422,6 +449,16 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
             onChange={e => setNewDate(e.target.value)}
           />
         </Field>
+
+        <div className="flex flex-col gap-1.5">
+          <FieldLabel className="ml-1">Paid by</FieldLabel>
+          <ChipGroup
+            aria-label="Paid by"
+            value={newOwner}
+            onChange={setNewOwner}
+            options={OWNER_OPTIONS}
+          />
+        </div>
 
         <div className="grid grid-cols-2 gap-3">
           <ToggleButton
@@ -534,7 +571,7 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
 
       {/* ── Breakdown ── */}
       <Card className="pr-11 relative">
-        <div className="flex justify-between items-center gap-2 mb-5">
+        <div className="flex flex-wrap justify-between items-center gap-2 mb-5">
           <div>
             <h2 className="text-title font-bold">Breakdown</h2>
             <p className="text-label text-secondary opacity-70">
@@ -544,17 +581,25 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
             </p>
           </div>
           {!breakdownCollapsed && (
-            <ChipGroup
-              aria-label="Time span"
-              value={timeSpan}
-              onChange={setTimeSpan}
-              options={[
-                { value: '7d' as TimeSpan, label: '7D' },
-                { value: '30d' as TimeSpan, label: '30D' },
-                { value: '90d' as TimeSpan, label: '90D' },
-                { value: 'all' as TimeSpan, label: 'ALL' },
-              ]}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <ChipGroup
+                aria-label="Filter Breakdown by owner"
+                value={ownerFilter}
+                onChange={setOwnerFilter}
+                options={OWNER_FILTER_OPTIONS}
+              />
+              <ChipGroup
+                aria-label="Time span"
+                value={timeSpan}
+                onChange={setTimeSpan}
+                options={[
+                  { value: '7d' as TimeSpan, label: '7D' },
+                  { value: '30d' as TimeSpan, label: '30D' },
+                  { value: '90d' as TimeSpan, label: '90D' },
+                  { value: 'all' as TimeSpan, label: 'ALL' },
+                ]}
+              />
+            </div>
           )}
         </div>
         <div className="absolute top-3.5 right-2.5">
@@ -631,7 +676,10 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
                               className="flex justify-between items-center gap-2 min-h-[44px] py-1"
                             >
                               <span className="min-w-0">
-                                <span className="block truncate text-caption font-semibold">{item.name}</span>
+                                <span className="flex items-center gap-1.5 min-w-0">
+                                  <span className="block truncate text-caption font-semibold">{item.name}</span>
+                                  {item.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
+                                </span>
                                 <span className="block text-label text-secondary opacity-70">
                                   {formatDate(item.date)}
                                   {item.vendor ? ` · ${item.vendor}` : ''}
@@ -663,11 +711,21 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
         {/* No "Clear Cache" here any more. The cloud is the source of truth, so
             a button that emptied local state only ever produced a screen full
             of zeroes until the next pull — it looked exactly like data loss. */}
-        <div className="flex justify-between items-center mb-2">
-          <SectionLabel>Recent</SectionLabel>
-          <span className="text-label text-secondary tabular-nums">
-            {recentExpenses.length} most recent
-          </span>
+        <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
+          <div className="flex items-center gap-2">
+            <SectionLabel>Recent</SectionLabel>
+            <span className="text-label text-secondary tabular-nums">
+              {recentExpenses.length} most recent
+            </span>
+          </div>
+          {!recentCollapsed && (
+            <ChipGroup
+              aria-label="Filter Recent by owner"
+              value={ownerFilter}
+              onChange={setOwnerFilter}
+              options={OWNER_FILTER_OPTIONS}
+            />
+          )}
         </div>
         <div className="absolute top-3.5 right-2.5">
           <CollapseToggle
@@ -698,7 +756,10 @@ export const Expenses: React.FC<ExpensesProps> = ({ expenses, setExpenses, incom
                           </span>}
                     </span>
                     <span className="min-w-0">
-                      <span className="block text-body font-medium truncate">{expense.name}</span>
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="block text-body font-medium truncate">{expense.name}</span>
+                        {expense.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
+                      </span>
                       <span className="block mt-0.5 text-label text-secondary tabular-nums">
                         {formatDate(expense.date)}
                       </span>

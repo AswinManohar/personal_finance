@@ -59,6 +59,13 @@ export const PRIMARY_DESTINATIONS: Destination[] = [
  */
 export const MORE_DESTINATIONS: Destination[] = [
   {
+    id: 'chat',
+    label: 'Chat',
+    title: 'Ask AI',
+    icon: 'lightbulb',
+    description: 'Ask questions about household finances',
+  },
+  {
     id: 'fire',
     label: 'FIRE',
     title: 'FIRE',

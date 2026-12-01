@@ -12,6 +12,7 @@ import { SavingsDashboard } from './components/SavingsDashboard';
 import { Debts } from './components/Debts';
 import { Login } from './components/Login';
 import { StatementReview } from './components/StatementReview';
+import { FinanceChat } from './components/FinanceChat';
 import { BottomNav } from './components/shell/BottomNav';
 import { MoreSheet } from './components/shell/MoreSheet';
 import { Toast, useToast } from './components/shell/Toast';
@@ -462,6 +463,29 @@ const AppMain: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get('gmail_connected');
+    const gmailError = params.get('gmail_error');
+    if (!connected && !gmailError) return;
+
+    if (connected === 'partner') {
+      toast("Connected Partner's Gmail");
+    } else if (connected === 'me') {
+      toast('Connected your Gmail');
+    } else if (connected) {
+      toast('Connected Gmail');
+    } else if (gmailError) {
+      toast(`Gmail connection failed: ${gmailError}`);
+    }
+
+    params.delete('gmail_connected');
+    params.delete('gmail_error');
+    const nextSearch = params.toString();
+    const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+  }, [toast]);
+
+  useEffect(() => {
     // Check active session
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
@@ -562,6 +586,7 @@ const AppMain: React.FC = () => {
       case 'portfolio': return <Portfolio assets={portfolio} setAssets={setPortfolio} onSync={syncCallback} />;
       case 'stocks': return <Stocks stocks={stocks} setStocks={setStocks} onSync={syncCallback} />;
       case 'stmt': return <StatementReview onImported={handleStatementImport} />;
+      case 'chat': return <FinanceChat isGuest={isGuest} onNavigate={navigate} />;
       case 'data': return <DataManagement expenses={expenses} portfolio={portfolio} stocks={stocks} income={income} investment={investment} goal={goal} fire={fire} netWorthData={netWorthData} emergencyFund={emergencyFund} loans={loans} userId={sessionUserId} accountEmail={userMetadata?.email} lastSyncedAt={lastSyncedAt} setExpenses={setExpenses} setPortfolio={setPortfolio} setStocks={setStocks} setIncome={setIncome} setInvestment={setInvestment} setGoal={setGoal} setFire={setFire} setNetWorthData={setNetWorthData} setEmergencyFund={setEmergencyFund} setLoans={setLoans} onLogout={handleLogout} onRetryPull={performCloudPull} />;
       default: return <SavingsDashboard portfolio={portfolio} stocks={stocks} netWorthData={netWorthData} setNetWorthData={setNetWorthData} onSync={syncCallback || (async () => { })} expenses={expenses} income={income} emergencyFund={emergencyFund} setEmergencyFund={setEmergencyFund} onNavigate={navigate} />;
     }

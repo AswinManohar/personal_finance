@@ -88,10 +88,8 @@ export const deleteHistoryRecord = async (id: string) => {
   }
 };
 
-// The columns read from user_expenses with all current migrations applied.
 const EXPENSE_SELECT_COLUMNS =
   'id, name, amount, category, vendor, is_recurring, recurring_frequency, is_essential, created_at, date, is_subscription, owner';
-// One rung down: `is_subscription` and `date` have shipped, `owner` has not.
 const EXPENSE_SELECT_COLUMNS_NO_OWNER =
   'id, name, amount, category, vendor, is_recurring, recurring_frequency, is_essential, created_at, date, is_subscription';
 // Two rungs down: `date` has shipped, `is_subscription` has not. This is a real
@@ -174,16 +172,10 @@ const selectExpenses = async (userKey: string) => {
   return attempt(EXPENSE_SELECT_COLUMNS_LEGACY);
 };
 
-/**
- * Upserts expense records, shedding one migrated column per retry (`owner`,
- * then `is_subscription`, then `date`) if the schema lags the client.
- */
 const upsertExpenseRecords = async (records: Record<string, any>[]) => {
   const res = await supabase.from('user_expenses').upsert(records, { onConflict: 'id' });
   if (!res.error || !isMissingColumnError(res.error)) return res;
 
-  // Shed the newest column first, one migration per retry, so a schema missing
-  // only `owner` keeps both `is_subscription` and `date`.
   const withoutOwner = records.map(({ owner: _owner, ...rest }) => rest);
   const retryWithoutOwner = await supabase.from('user_expenses').upsert(withoutOwner, { onConflict: 'id' });
   if (!retryWithoutOwner.error || !isMissingColumnError(retryWithoutOwner.error)) return retryWithoutOwner;

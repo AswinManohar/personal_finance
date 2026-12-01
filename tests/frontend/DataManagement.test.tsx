@@ -8,9 +8,20 @@ import {
   SavingsGoal, FIREState, NetWorthState, EmergencyFundState, Loan,
 } from '../../types';
 
-const { generateIntegrationToken, getIntegrationTokens } = vi.hoisted(() => ({
+const {
+  generateIntegrationToken,
+  getIntegrationTokens,
+  getGmailConnections,
+  startGmailOAuth,
+  disconnectGmail,
+  syncGmail,
+} = vi.hoisted(() => ({
   generateIntegrationToken: vi.fn().mockResolvedValue('ff_live_abc123'),
   getIntegrationTokens: vi.fn().mockResolvedValue([]),
+  getGmailConnections: vi.fn().mockResolvedValue({ configured: true, connections: [] }),
+  startGmailOAuth: vi.fn().mockResolvedValue({ auth_url: 'https://accounts.google.com/o/oauth2/v2/auth?state=abc', owner: 'partner' }),
+  disconnectGmail: vi.fn().mockResolvedValue(undefined),
+  syncGmail: vi.fn().mockResolvedValue({ synced: 1, new_captures: 2, failed_owners: [], connections: [] }),
 }));
 
 vi.mock('../../services/supabaseService', () => ({
@@ -20,6 +31,13 @@ vi.mock('../../services/supabaseService', () => ({
   generateIntegrationToken,
   getIntegrationTokens,
   revokeIntegrationToken: vi.fn(),
+}));
+
+vi.mock('../../services/householdGmail', () => ({
+  getGmailConnections,
+  startGmailOAuth,
+  disconnectGmail,
+  syncGmail,
 }));
 
 const noop = () => {};
@@ -47,6 +65,18 @@ const baseProps = {
 beforeEach(() => {
   generateIntegrationToken.mockClear();
   getIntegrationTokens.mockClear().mockResolvedValue([]);
+  getGmailConnections.mockClear().mockResolvedValue({ configured: true, connections: [] });
+  startGmailOAuth.mockClear().mockResolvedValue({
+    auth_url: 'https://accounts.google.com/o/oauth2/v2/auth?state=abc',
+    owner: 'partner',
+  });
+  disconnectGmail.mockClear().mockResolvedValue(undefined);
+  syncGmail.mockClear().mockResolvedValue({
+    synced: 1,
+    new_captures: 2,
+    failed_owners: [],
+    connections: [],
+  });
 });
 
 describe('DataManagement — integration tokens', () => {
@@ -82,5 +112,53 @@ describe('DataManagement — integration tokens', () => {
     expect(await screen.findByText('can edit')).toBeInTheDocument();
     // Exactly one badge — the read-scoped token gets none.
     expect(screen.getAllByText('can edit')).toHaveLength(1);
+  });
+});
+
+describe('DataManagement — Connected Gmail Inboxes', () => {
+  it('shows setup env vars when backend Gmail OAuth is unconfigured', async () => {
+    getGmailConnections.mockResolvedValue({ configured: false, connections: [] });
+    render(<DataManagement {...baseProps} />);
+
+    expect(await screen.findByText(/GOOGLE_OAUTH_CLIENT_ID/)).toBeInTheDocument();
+    expect(screen.getByText(/GMAIL_TOKEN_ENCRYPTION_KEY/)).toBeInTheDocument();
+  });
+
+  it('copies a partner OAuth link without return_to and supports disconnecting a connected inbox', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    getGmailConnections.mockResolvedValue({
+      configured: true,
+      connections: [
+        {
+          owner: 'me',
+          email: 'me@gmail.com',
+          last_polled_at: '2026-12-01T09:00:00Z',
+          last_capture_at: null,
+          last_suspicious_at: null,
+          last_poll_failed_at: null,
+        },
+      ],
+    });
+
+    render(<DataManagement {...baseProps} />);
+
+    expect(await screen.findByText(/me@gmail\.com/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /copy link for partner/i }));
+    await waitFor(() => expect(startGmailOAuth).toHaveBeenCalledWith('partner'));
+    expect(writeText).toHaveBeenCalledWith(
+      'https://accounts.google.com/o/oauth2/v2/auth?state=abc',
+    );
+    expect(await screen.findByText('Copied!')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /disconnect/i }));
+    await waitFor(() => expect(disconnectGmail).toHaveBeenCalledWith('me'));
+    await waitFor(() => expect(screen.queryByText(/me@gmail\.com/)).not.toBeInTheDocument());
   });
 });

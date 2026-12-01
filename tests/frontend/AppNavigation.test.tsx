@@ -38,6 +38,19 @@ vi.mock('../../services/statementReview', () => ({
   importTransaction: vi.fn().mockResolvedValue(importedExpense),
 }));
 
+vi.mock('../../services/chatService', () => ({
+  fetchChatStatus: vi.fn().mockResolvedValue({
+    configured: true,
+    model: 'gpt-5.1',
+    expense_count: 5,
+    me_expense_count: 3,
+    partner_expense_count: 2,
+    pending_captures_count: 0,
+    connected_owners: ['me', 'partner'],
+  }),
+  askFinanceChat: vi.fn(),
+}));
+
 const { pushToCloud, pullFromCloud } = vi.hoisted(() => ({
   pushToCloud: vi.fn().mockResolvedValue(true),
   pullFromCloud: vi.fn().mockResolvedValue({ data: {}, updatedAt: '2026-07-31T00:00:00.000Z' }),
@@ -134,9 +147,20 @@ describe('More sheet', () => {
     await renderApp();
     await user.click(within(bottomNav()).getByRole('button', { name: /more/i }));
 
-    for (const label of ['FIRE', 'Goals', 'Calculator', 'Statements', 'Portfolio', 'Stocks', 'Data']) {
+    for (const label of ['Chat', 'FIRE', 'Goals', 'Calculator', 'Statements', 'Portfolio', 'Stocks', 'Data']) {
       expect(within(moreSheet()).getByRole('button', { name: new RegExp(label, 'i') })).toBeInTheDocument();
     }
+  });
+
+  it('opens the Ask Cashflow screen from Chat in the More sheet', async () => {
+    const user = userEvent.setup();
+    await renderApp();
+
+    await user.click(within(bottomNav()).getByRole('button', { name: /more/i }));
+    await user.click(within(moreSheet()).getByRole('button', { name: /^Chat/i }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByText('Ask Cashflow')).toBeInTheDocument();
   });
 
   it('navigates and closes when a destination is chosen', async () => {
@@ -290,5 +314,15 @@ describe('Cloud is the source of truth', () => {
     await user.click(await screen.findByRole('button', { name: /try again/i }));
 
     expect(await screen.findByRole('navigation', { name: 'Primary' })).toBeInTheDocument();
+  });
+});
+
+describe('Gmail OAuth redirect toast', () => {
+  it('toasts and cleans gmail_connected query param on load', async () => {
+    window.history.replaceState({}, '', '/?gmail_connected=partner');
+    await renderApp();
+
+    expect(await screen.findByText("Connected Partner's Gmail")).toBeInTheDocument();
+    expect(window.location.search).toBe('');
   });
 });

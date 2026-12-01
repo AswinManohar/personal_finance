@@ -1,16 +1,23 @@
 import React, { useState } from 'react';
 import {
-  Download, Upload, CheckCircle, RefreshCw, AlertCircle,
-  LogOut, Copy, WifiOff,
+  Download, Upload, CheckCircle, CheckCircle2, RefreshCw, AlertCircle,
+  LogOut, Copy, WifiOff, Mail, Link2, Trash2,
 } from 'lucide-react';
 import {
-  Expense, PortfolioAsset, Stock, ExpenseCategory, IncomeState, InvestmentState,
+  Expense, ExpenseOwner, PortfolioAsset, Stock, ExpenseCategory, IncomeState, InvestmentState,
   SavingsGoal, FIREState, NetWorthState, InvestmentFrequency, AssetType, EmergencyFundState, Loan
 } from '../types';
 import { 
   pushToCloud, pullFromCloud, isNetworkError, 
   generateIntegrationToken, getIntegrationTokens, revokeIntegrationToken 
 } from '../services/supabaseService';
+import {
+  disconnectGmail,
+  getGmailConnections,
+  startGmailOAuth,
+  syncGmail,
+  type GmailConnectionSummary,
+} from '../services/householdGmail';
 import {
   Card, DangerButton, FieldLabel, GhostButton, IconBox, Pill, ScreenTitle, Tile,
 } from './ui';
@@ -61,13 +68,98 @@ export const DataManagement: React.FC<DataManagementProps> = ({
   const [newTokenText, setNewTokenText] = useState<string | null>(null);
   const [canEditLoansAndStocks, setCanEditLoansAndStocks] = useState(false);
 
+  const [gmailConfigured, setGmailConfigured] = useState<boolean | null>(null);
+  const [gmailConnections, setGmailConnections] = useState<GmailConnectionSummary[]>([]);
+  const [gmailBusyOwner, setGmailBusyOwner] = useState<ExpenseOwner | null>(null);
+  const [copiedOwner, setCopiedOwner] = useState<ExpenseOwner | null>(null);
+  const [gmailError, setGmailError] = useState<string | null>(null);
+
   const activeUserKey = userId;
 
   React.useEffect(() => {
-    if (activeUserKey) {
-      getIntegrationTokens(activeUserKey).then(data => setTokens(data)).catch(console.error);
-    }
+    if (!activeUserKey) return;
+    let active = true;
+    getIntegrationTokens(activeUserKey)
+      .then(data => {
+        if (active) setTokens(data);
+      })
+      .catch(console.error);
+    getGmailConnections()
+      .then(res => {
+        if (!active) return;
+        setGmailConfigured(res.configured);
+        setGmailConnections(res.connections);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [activeUserKey]);
+
+  const handleConnectGmail = async (owner: ExpenseOwner) => {
+    setGmailBusyOwner(owner);
+    setGmailError(null);
+    try {
+      const { auth_url } = await startGmailOAuth(owner, window.location.origin);
+      window.location.assign(auth_url);
+    } catch (e: unknown) {
+      setGmailError(e instanceof Error ? e.message : 'Failed to start Gmail connection.');
+    } finally {
+      setGmailBusyOwner(null);
+    }
+  };
+
+  const handleCopyGmailLink = async (owner: ExpenseOwner) => {
+    setGmailBusyOwner(owner);
+    setGmailError(null);
+    try {
+      const { auth_url } = await startGmailOAuth(owner);
+      await navigator.clipboard.writeText(auth_url);
+      setCopiedOwner(owner);
+      setTimeout(() => setCopiedOwner(prev => (prev === owner ? null : prev)), 3000);
+    } catch (e: unknown) {
+      setGmailError(e instanceof Error ? e.message : 'Failed to generate connect link.');
+    } finally {
+      setGmailBusyOwner(null);
+    }
+  };
+
+  const handleSyncGmailOwner = async (owner: ExpenseOwner) => {
+    setGmailBusyOwner(owner);
+    setGmailError(null);
+    try {
+      const res = await syncGmail(owner);
+      setGmailConnections(res.connections);
+      setStatusMsg({
+        type: res.failed_owners.length > 0 ? 'error' : 'success',
+        text:
+          res.failed_owners.length > 0
+            ? `Gmail sync failed for ${res.failed_owners.join(', ')}.`
+            : `Synced Gmail — ${res.new_captures} new capture${res.new_captures === 1 ? '' : 's'}.`,
+      });
+    } catch (e: unknown) {
+      setGmailError(e instanceof Error ? e.message : 'Gmail sync failed.');
+    } finally {
+      setGmailBusyOwner(null);
+    }
+  };
+
+  const handleDisconnectGmail = async (owner: ExpenseOwner) => {
+    setGmailBusyOwner(owner);
+    setGmailError(null);
+    try {
+      await disconnectGmail(owner);
+      setGmailConnections(prev => prev.filter(c => c.owner !== owner));
+      setStatusMsg({
+        type: 'success',
+        text: owner === 'partner' ? "Disconnected Partner's Gmail." : 'Disconnected your Gmail.',
+      });
+    } catch (e: unknown) {
+      setGmailError(e instanceof Error ? e.message : 'Failed to disconnect Gmail.');
+    } finally {
+      setGmailBusyOwner(null);
+    }
+  };
 
   const handleGenerateToken = async () => {
     if (!activeUserKey) return;
@@ -353,6 +445,136 @@ export const DataManagement: React.FC<DataManagementProps> = ({
           </p>
         )}
       </Card>
+
+      {userId && (
+        <Card flush>
+          <div className="px-5 py-4 border-b border-outline-variant/12 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-field flex items-center justify-center flex-none bg-[rgba(193,193,255,0.1)] text-primary">
+              <Mail size={20} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-body font-bold">Connected Gmail Inboxes</p>
+              <p className="mt-0.5 text-label text-secondary">
+                Sync Sparkasse Kontowecker alerts for you and your partner
+              </p>
+            </div>
+          </div>
+
+          {gmailConfigured === false && (
+            <div className="px-5 py-3 border-b border-outline-variant/[.08] bg-tertiary/10 text-tertiary text-label flex items-start gap-2">
+              <AlertCircle size={15} className="flex-none mt-0.5" />
+              <span>
+                Backend Gmail OAuth is not configured. Set{' '}
+                <code className="font-mono">GOOGLE_OAUTH_CLIENT_ID</code>,{' '}
+                <code className="font-mono">GOOGLE_OAUTH_CLIENT_SECRET</code>,{' '}
+                <code className="font-mono">GOOGLE_OAUTH_REDIRECT_URI</code>, and{' '}
+                <code className="font-mono">GMAIL_TOKEN_ENCRYPTION_KEY</code>.
+              </span>
+            </div>
+          )}
+
+          {gmailError && (
+            <div className="px-5 py-3 border-b border-outline-variant/[.08] bg-negative/10 text-negative text-label flex items-center gap-2">
+              <AlertCircle size={15} className="flex-none" />
+              <span>{gmailError}</span>
+            </div>
+          )}
+
+          {(
+            [
+              { owner: 'me' as ExpenseOwner, label: 'My Gmail', copyLabel: 'Copy connect link' },
+              { owner: 'partner' as ExpenseOwner, label: "Partner's Gmail", copyLabel: 'Copy link for partner' },
+            ] as const
+          ).map((slot, idx) => {
+            const conn = gmailConnections.find(c => c.owner === slot.owner) ?? null;
+            const busy = gmailBusyOwner === slot.owner;
+            const disabled = busy || gmailConfigured === false;
+            return (
+              <div
+                key={slot.owner}
+                className={`px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  idx === 0 ? 'border-b border-outline-variant/[.08]' : ''
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="text-body font-semibold">{slot.label}</p>
+                    <Pill tone={conn ? 'positive' : 'neutral'}>
+                      {conn ? 'Connected' : 'Not connected'}
+                    </Pill>
+                  </div>
+                  {conn ? (
+                    <p className="mt-0.5 text-label text-secondary truncate">
+                      {conn.email} ·{' '}
+                      {conn.last_polled_at
+                        ? `Last synced ${new Date(conn.last_polled_at).toLocaleString()}`
+                        : 'Never synced'}
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 text-label text-secondary">
+                      {slot.owner === 'partner'
+                        ? 'Connect directly or copy a 10-minute link for her device'
+                        : 'Authorize read-only access to Sparkasse alerts'}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2 flex-none">
+                  {conn ? (
+                    <>
+                      <GhostButton
+                        size="sm"
+                        onClick={() => { void handleSyncGmailOwner(slot.owner); }}
+                        disabled={busy}
+                      >
+                        <RefreshCw size={14} className={busy ? 'animate-spin' : ''} />
+                        Sync now
+                      </GhostButton>
+                      <button
+                        type="button"
+                        onClick={() => { void handleDisconnectGmail(slot.owner); }}
+                        disabled={busy}
+                        className="h-10 px-3 rounded-field text-caption font-semibold text-negative hover:bg-negative/10 transition-colors inline-flex items-center gap-1.5 border-0 bg-transparent cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 size={14} />
+                        Disconnect
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <GhostButton
+                        size="sm"
+                        onClick={() => { void handleConnectGmail(slot.owner); }}
+                        disabled={disabled}
+                      >
+                        <Link2 size={14} />
+                        Connect Gmail
+                      </GhostButton>
+                      <GhostButton
+                        size="sm"
+                        onClick={() => { void handleCopyGmailLink(slot.owner); }}
+                        disabled={disabled}
+                      >
+                        {copiedOwner === slot.owner ? (
+                          <>
+                            <CheckCircle2 size={14} className="text-positive" />
+                            Copied!
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={14} />
+                            {slot.copyLabel}
+                          </>
+                        )}
+                      </GhostButton>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </Card>
+      )}
 
       {/* ── Export / import ── */}
       <Card flush>
