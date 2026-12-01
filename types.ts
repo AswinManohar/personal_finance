@@ -1,5 +1,7 @@
 export type RecurringFrequency = 'weekly' | 'bi-weekly' | 'monthly' | 'quarterly' | 'yearly';
 
+export type ExpenseOwner = 'me' | 'partner';
+
 export interface Expense {
   id: string;
   name: string;
@@ -17,6 +19,7 @@ export interface Expense {
   date: string; // ISO date string
   vendor?: string;
   isEssential?: boolean; // counts toward runway / emergency-fund target
+  owner?: ExpenseOwner;
 }
 
 export enum ExpenseCategory {
@@ -164,4 +167,4 @@ export interface EmergencyFundState {
 // 'stmt' is Statement Review. It used to render inside the Expenses screen; the
 // mobile design promotes it to a destination of its own, reached from the More
 // sheet, so it needs a tab id like everything else.
-export type ActiveTab = 'expenses' | 'savings' | 'investment' | 'networth' | 'fire' | 'portfolio' | 'stocks' | 'data' | 'goal' | 'debts' | 'stmt';
+export type ActiveTab = 'expenses' | 'savings' | 'investment' | 'networth' | 'fire' | 'portfolio' | 'stocks' | 'data' | 'goal' | 'debts' | 'stmt' | 'chat';

@@ -88,10 +88,13 @@ export const deleteHistoryRecord = async (id: string) => {
   }
 };
 
-// The columns read from user_expenses once `date` exists.
+// The columns read from user_expenses with all current migrations applied.
 const EXPENSE_SELECT_COLUMNS =
+  'id, name, amount, category, vendor, is_recurring, recurring_frequency, is_essential, created_at, date, is_subscription, owner';
+// One rung down: `is_subscription` and `date` have shipped, `owner` has not.
+const EXPENSE_SELECT_COLUMNS_NO_OWNER =
   'id, name, amount, category, vendor, is_recurring, recurring_frequency, is_essential, created_at, date, is_subscription';
-// One rung down: `date` has shipped, `is_subscription` has not. This is a real
+// Two rungs down: `date` has shipped, `is_subscription` has not. This is a real
 // state, not a hypothetical — the two arrived in separate migrations — and it
 // needs its own list. Falling straight to the pre-`date` list here would
 // silently re-derive every expense's date from created_at and reintroduce the
@@ -125,6 +128,7 @@ interface ExpenseRow extends DatedRow {
   recurring_frequency?: any;
   is_essential?: boolean | null;
   is_subscription?: boolean | null;
+  owner?: string | null;
 }
 
 /**
@@ -151,8 +155,8 @@ const isMissingColumnError = (error: any): boolean => {
  *
  * One rung at a time, and that matters: the columns came from different
  * migrations and can be absent independently, so a single jump to the oldest
- * list would throw away a `date` that is present and correct merely because
- * `is_subscription` had not landed yet.
+ * list would throw away `is_subscription` or `date` merely because a newer
+ * column had not landed yet.
  */
 const selectExpenses = async (userKey: string) => {
   const attempt = (columns: string) =>
@@ -161,6 +165,9 @@ const selectExpenses = async (userKey: string) => {
   const res = await attempt(EXPENSE_SELECT_COLUMNS);
   if (!res.error || !isMissingColumnError(res.error)) return res;
 
+  const withoutOwner = await attempt(EXPENSE_SELECT_COLUMNS_NO_OWNER);
+  if (!withoutOwner.error || !isMissingColumnError(withoutOwner.error)) return withoutOwner;
+
   const withoutSubscription = await attempt(EXPENSE_SELECT_COLUMNS_NO_SUBSCRIPTION);
   if (!withoutSubscription.error || !isMissingColumnError(withoutSubscription.error)) return withoutSubscription;
 
@@ -168,20 +175,20 @@ const selectExpenses = async (userKey: string) => {
 };
 
 /**
- * Upserts expense records, retrying once without `date` if the column is
- * missing/uncached. Same rationale as `selectExpenses`: a schema that lags the
- * client must degrade to "date is derived from created_at again", not to
- * "every push fails and the user loses their edits".
+ * Upserts expense records, shedding one migrated column per retry (`owner`,
+ * then `is_subscription`, then `date`) if the schema lags the client.
  */
 const upsertExpenseRecords = async (records: Record<string, any>[]) => {
   const res = await supabase.from('user_expenses').upsert(records, { onConflict: 'id' });
   if (!res.error || !isMissingColumnError(res.error)) return res;
 
-  // Shed the newest column first, and only then the one before it. A single
-  // retry that dropped both would throw away dates that are already migrated
-  // and correct just because `is_subscription` had not landed yet — the two
-  // columns arrived in separate migrations and can be missing independently.
-  const withoutSubscription = records.map(({ is_subscription: _s, ...rest }) => rest);
+  // Shed the newest column first, one migration per retry, so a schema missing
+  // only `owner` keeps both `is_subscription` and `date`.
+  const withoutOwner = records.map(({ owner: _owner, ...rest }) => rest);
+  const retryWithoutOwner = await supabase.from('user_expenses').upsert(withoutOwner, { onConflict: 'id' });
+  if (!retryWithoutOwner.error || !isMissingColumnError(retryWithoutOwner.error)) return retryWithoutOwner;
+
+  const withoutSubscription = withoutOwner.map(({ is_subscription: _s, ...rest }) => rest);
   const retry = await supabase.from('user_expenses').upsert(withoutSubscription, { onConflict: 'id' });
   if (!retry.error || !isMissingColumnError(retry.error)) return retry;
 
@@ -343,6 +350,7 @@ export const pushToCloud = async (userKey: string, payload: any) => {
             // one; the split never asks about a one-off.
             is_subscription: e.isRecurring ? (e.isSubscription ?? null) : null,
             is_essential: !!e.isEssential,
+            owner: e.owner === 'partner' ? 'partner' : 'me',
             created_at: isoDate,
             date: dateStr,
             updated_at: now,
@@ -411,6 +419,7 @@ export const pullFromCloud = async (userKey: string) => {
         // onto the bills card the moment this shipped.
         isSubscription: typeof e.is_subscription === 'boolean' ? e.is_subscription : undefined,
         isEssential: !!e.is_essential,
+        owner: e.owner === 'partner' ? 'partner' : 'me',
         date
       };
     });

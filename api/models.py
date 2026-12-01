@@ -1,7 +1,9 @@
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Optional, List, Union
+from typing import Literal, Optional, List, Union
 from enum import Enum
 from datetime import date as date_type, datetime
+
+ExpenseOwner = Literal["me", "partner"]
 
 class ExpenseCategory(str, Enum):
     HOUSING = 'Housing'
@@ -33,6 +35,7 @@ class ExpenseBase(BaseModel):
         default=None, description="Whether a recurring expense is a subscription rather than a bill; null = not decided"
     )
     date: Optional[date_type] = Field(default=None, description="Calendar date the money was spent")
+    owner: ExpenseOwner = Field(default="me", description="Household member who incurred the expense")
 
 class ExpenseCreate(ExpenseBase):
     # Still accepted: the Telegram bot (outside this repo) only ever sends
@@ -49,6 +52,7 @@ class ExpenseUpdate(BaseModel):
     recurring_frequency: Optional[RecurringFrequency] = Field(default=None, description="Cadence of a recurring expense")
     is_subscription: Optional[bool] = Field(default=None, description="Subscription rather than bill; null = not decided")
     date: Optional[date_type] = Field(default=None, description="Calendar date the money was spent")
+    owner: Optional[ExpenseOwner] = Field(default=None, description="Household member who incurred the expense")
     created_at: Optional[datetime] = Field(default=None, description="Timestamp the expense was recorded")
 
 class Expense(ExpenseBase):
@@ -74,6 +78,7 @@ class IntegrationExpense(BaseModel):
         default=None, description="For a recurring row: subscription (true) or bill (false); null when never decided"
     )
     isEssential: bool = Field(default=False, description="Whether the expense is essential spend (used for runway calculations)")
+    owner: ExpenseOwner = Field(default="me", description="Household member who incurred the expense")
     date: Optional[str] = Field(default=None, description="Calendar date the money was spent, YYYY-MM-DD")
     created_at: Optional[str] = Field(
         default=None, description="ISO 8601 instant the row was recorded; kept for consumers that want the timestamp, not just the day"

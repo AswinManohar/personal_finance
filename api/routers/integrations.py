@@ -161,6 +161,7 @@ def _shape_expense(row: dict) -> dict:
         # Runway (skill's emergency-fund math) treats non-essential spend as
         # the first thing to cut, so it needs this alongside the amount.
         "isEssential": bool(row.get("is_essential")),
+        "owner": "partner" if row.get("owner") == "partner" else "me",
         # NOTE: this used to be the full created_at timestamp; it is now the
         # bare YYYY-MM-DD calendar day the money was spent. created_at is
         # still emitted below for a consumer that wants the recorded instant.
@@ -169,6 +170,16 @@ def _shape_expense(row: dict) -> dict:
         "updated_at": _to_iso(row.get("updated_at")),
         "deleted": False,
     }
+
+
+_EXPENSE_FEED_COLUMNS = (
+    "id, name, amount, category, vendor, is_recurring, recurring_frequency, "
+    "is_subscription, is_essential, owner, date, created_at, updated_at, deleted"
+)
+_EXPENSE_FEED_COLUMNS_NO_OWNER = (
+    "id, name, amount, category, vendor, is_recurring, recurring_frequency, "
+    "is_subscription, is_essential, date, created_at, updated_at, deleted"
+)
 
 
 @router.get("/expenses", response_model=ExpensesFeed, operation_id="integration_expenses_feed")
@@ -189,22 +200,27 @@ def expenses_feed(
     supabase = _require_service_client()
     since_value = _decode_cursor(since)
 
-    query = (
-        supabase.table("user_expenses")
-        # `date` and `is_subscription` are named here on purpose: without them
-        # _shape_expense's created_at fallback fired for every row, and a
-        # back-dated expense reached Life OS under the day it was typed in.
-        .select("id, name, amount, category, vendor, is_recurring, recurring_frequency, "
-                "is_subscription, is_essential, date, created_at, updated_at, deleted")
-        .eq("user_key", user_key)
-    )
-    query = _apply_since(query, "updated_at", since_value)
-
-    try:
+    def _run_feed(columns: str):
+        query = (
+            supabase.table("user_expenses")
+            # `date`, `is_subscription`, and `owner` are named here on purpose:
+            # without them _shape_expense falls back to defaults / created_at.
+            .select(columns)
+            .eq("user_key", user_key)
+        )
+        query = _apply_since(query, "updated_at", since_value)
         # Secondary sort on id keeps paging deterministic for equal timestamps.
-        response = (
+        return (
             query.order("updated_at", desc=False).order("id", desc=False).limit(limit).execute()
         )
+
+    try:
+        try:
+            response = _run_feed(_EXPENSE_FEED_COLUMNS)
+        except Exception as exc:
+            if "owner" not in str(exc).lower():
+                raise
+            response = _run_feed(_EXPENSE_FEED_COLUMNS_NO_OWNER)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
