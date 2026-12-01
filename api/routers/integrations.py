@@ -203,8 +203,6 @@ def expenses_feed(
     def _run_feed(columns: str):
         query = (
             supabase.table("user_expenses")
-            # `date`, `is_subscription`, and `owner` are named here on purpose:
-            # without them _shape_expense falls back to defaults / created_at.
             .select(columns)
             .eq("user_key", user_key)
         )

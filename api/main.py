@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from api.observability import configure_observability
-from api.routers import expenses, integration_finances, integrations, merchants, statements
+from api.routers import chat, expenses, gmail, integration_finances, integrations, merchants, statements
 from dotenv import load_dotenv
 import os
 
@@ -39,6 +39,8 @@ app.add_middleware(
 app.include_router(expenses.router, prefix="/api")
 app.include_router(statements.router, prefix="/api")
 app.include_router(merchants.router, prefix="/api")
+app.include_router(gmail.router, prefix="/api")
+app.include_router(chat.router, prefix="/api")
 # Service-to-service feeds (e.g. Life OS, Hermes). integrations.router is
 # read-only; integration_finances.router adds read_write loan/stock edits.
 # Both are registered before the SPA catch-all below so /v1/* resolves to the

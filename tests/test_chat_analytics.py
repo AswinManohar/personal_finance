@@ -1,0 +1,519 @@
+"""Behavioral unit tests for deterministic Decimal finance analytics."""
+from __future__ import annotations
+
+import os
+import sys
+from datetime import date
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest
+
+from api.chat.analytics import (
+    HouseholdFinanceData,
+    compare_owners,
+    get_financial_overview,
+    get_monthly_budget,
+    get_recurring_and_subscriptions,
+    occurrences_in_window,
+    query_spending,
+    search_expenses,
+)
+
+
+def _sample_data(*, pending_captures_count: int = 0) -> HouseholdFinanceData:
+    return HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        pending_captures_count=pending_captures_count,
+        connected_owners=["me", "partner"],
+        income={"salaryMe": 4200.0, "salaryPartner": 2800.0},
+        expenses=[
+            # One-offs in March 2026
+            {
+                "id": "e1",
+                "name": "Weekly groceries",
+                "vendor": "REWE",
+                "amount": 85.10,
+                "category": "Food",
+                "isRecurring": False,
+                "recurringFrequency": None,
+                "isSubscription": None,
+                "isEssential": True,
+                "date": "2026-03-18",
+                "owner": "me",
+            },
+            {
+                "id": "e2",
+                "name": "Organic market",
+                "vendor": "Alnatura",
+                "amount": 44.20,
+                "category": "Food",
+                "isRecurring": False,
+                "recurringFrequency": None,
+                "isSubscription": None,
+                "isEssential": False,
+                "date": "2026-03-15",
+                "owner": "partner",
+            },
+            {
+                "id": "e3",
+                "name": "DB train ticket",
+                "vendor": "Deutsche Bahn",
+                "amount": 29.90,
+                "category": "Transport",
+                "isRecurring": False,
+                "recurringFrequency": None,
+                "isSubscription": None,
+                "isEssential": False,
+                "date": "2026-03-10",
+                "owner": "partner",
+            },
+            # One-off in February 2026 (inside 30-day window ending 2026-03-20: 2026-02-19..2026-03-20)
+            {
+                "id": "e4",
+                "name": "Bakery breakfast",
+                "vendor": "Kamps",
+                "amount": 10.70,
+                "category": "Food",
+                "isRecurring": False,
+                "recurringFrequency": None,
+                "isSubscription": None,
+                "isEssential": False,
+                "date": "2026-02-22",
+                "owner": "me",
+            },
+            # One-off outside 30-day window
+            {
+                "id": "e5",
+                "name": "Winter coat",
+                "vendor": "Uniqlo",
+                "amount": 120.00,
+                "category": "Other",
+                "isRecurring": False,
+                "recurringFrequency": None,
+                "isSubscription": None,
+                "isEssential": False,
+                "date": "2026-01-15",
+                "owner": "me",
+            },
+            # Recurring monthly bill (essential)
+            {
+                "id": "r1",
+                "name": "Apartment Rent",
+                "vendor": "Vonovia",
+                "amount": 1400.00,
+                "category": "Housing",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "isSubscription": False,
+                "isEssential": True,
+                "date": "2026-01-01",
+                "owner": "me",
+            },
+            # Recurring monthly subscription (heuristic via name, isSubscription=None)
+            {
+                "id": "r2",
+                "name": "Netflix",
+                "vendor": "Netflix",
+                "amount": 17.99,
+                "category": "Entertainment",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "isSubscription": None,
+                "isEssential": False,
+                "date": "2026-01-05",
+                "owner": "partner",
+            },
+            # Recurring yearly subscription (explicit True)
+            {
+                "id": "r3",
+                "name": "Cloud Backup",
+                "vendor": "Backblaze",
+                "amount": 120.00,
+                "category": "Other",
+                "isRecurring": True,
+                "recurringFrequency": "yearly",
+                "isSubscription": True,
+                "isEssential": False,
+                "date": "2026-01-10",
+                "owner": "me",
+            },
+            # Recurring weekly essential bill
+            {
+                "id": "r4",
+                "name": "Cleaner",
+                "vendor": "Helpling",
+                "amount": 60.00,
+                "category": "Housing",
+                "isRecurring": True,
+                "recurringFrequency": "weekly",
+                "isSubscription": False,
+                "isEssential": True,
+                "date": "2026-03-01",
+                "owner": "partner",
+            },
+        ],
+        finances_blob={
+            "netWorthData": {
+                "accumulatedSavings": 15000.0,
+                "goldInvestment": 3000.0,
+                "otherAssets": 2000.0,
+            },
+            "stocks": [
+                {"id": "s1", "symbol": "AAPL", "quantity": 10, "buyPrice": 150.0, "currentPrice": 200.0},
+                # currentPrice == 0 must fall back to buyPrice
+                {"id": "s2", "symbol": "AAPL", "quantity": 5, "buyPrice": 180.0, "currentPrice": 0},
+                {"id": "s3", "symbol": "MSFT", "quantity": 2, "buyPrice": 350.0},
+            ],
+            "portfolio": [
+                {"id": "p1", "name": "MSCI World ETF", "currentValue": 25000.0},
+            ],
+            "loans": [
+                {
+                    "id": "l1",
+                    "name": "Car Loan",
+                    "lender": "ING",
+                    "balance": 9999.0,  # schedule should override stored balance
+                    "interestRate": 6.0,
+                    "monthlyPayment": 300.0,
+                    "termMonths": 36,
+                    "installmentsPaid": 12,
+                },
+                {
+                    "id": "l2",
+                    "name": "Family Loan",
+                    "lender": "Parents",
+                    "balance": 2000.0,
+                    "interestRate": 0.0,
+                    "monthlyPayment": 0.0,  # no schedule -> stored balance
+                },
+            ],
+            "emergencyFund": {
+                "targetAmount": 12000.0,
+                "currentAmount": 9000.0,
+                "contributions": [
+                    {"id": "c1", "date": "2026-03-02", "amount": 500.0},
+                    {"id": "c2", "date": "2026-02-02", "amount": 500.0},
+                ],
+            },
+            "goal": {
+                "name": "House Downpayment",
+                "targetAmount": 50000.0,
+                "targetDate": "2028-01-01",
+                "sources": ["cash", "mutualFunds"],
+            },
+            "fire": {"targetNumber": 900000, "currentAge": 32, "retirementAge": 50},
+        },
+        savings_history=[
+            {"id": f"h{i}", "created_at": f"2026-0{i}-01T00:00:00Z", "net_worth": 30000 + i * 1000}
+            for i in range(1, 9)
+        ],
+    )
+
+
+# --- 1. query_spending & recurring expansion ----------------------------------
+
+def test_query_spending_decimal_precision_and_owner_filtering():
+    data = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        expenses=[
+            {"id": "1", "name": "A", "amount": 0.1, "category": "Food", "isRecurring": False, "date": "2026-03-01", "owner": "me"},
+            {"id": "2", "name": "B", "amount": 0.2, "category": "Food", "isRecurring": False, "date": "2026-03-02", "owner": "me"},
+            {"id": "3", "name": "C", "amount": 0.3, "category": "Food", "isRecurring": False, "date": "2026-03-03", "owner": "partner"},
+        ],
+    )
+    all_res = query_spending(data, start_date="2026-03-01", end_date="2026-03-20")
+    assert all_res["total_eur"] == 0.6
+    assert all_res["count"] == 3
+
+    me_res = query_spending(data, owner="me", start_date="2026-03-01", end_date="2026-03-20")
+    assert me_res["total_eur"] == 0.3
+    assert me_res["count"] == 2
+
+    partner_res = query_spending(data, owner="partner", start_date="2026-03-01", end_date="2026-03-20")
+    assert partner_res["total_eur"] == 0.3
+    assert partner_res["count"] == 1
+
+
+def test_query_spending_recurring_expansion_and_default_30d_window():
+    data = _sample_data(pending_captures_count=2)
+    # Default window: 2026-02-19 to 2026-03-20 (30 days inclusive)
+    # One-offs in window: e1 (85.10) + e2 (44.20) + e3 (29.90) + e4 (10.70) = 169.90
+    # Recurring occurrences in [2026-02-19, 2026-03-20]:
+    #   r1 Rent (monthly from 2026-01-01): 2026-03-01 -> 1400.00
+    #   r2 Netflix (monthly from 2026-01-05): 2026-03-05 -> 17.99
+    #   r3 Cloud Backup (yearly from 2026-01-10): none in window
+    #   r4 Cleaner (weekly from 2026-03-01): 2026-03-01, 03-08, 03-15 -> 3 * 60 = 180.00
+    res = query_spending(data, group_by="owner")
+    assert res["window"] == {"from": "2026-02-19", "to": "2026-03-20"}
+    assert res["one_off_total_eur"] == 169.90
+    assert res["recurring_total_eur"] == 1597.99
+    assert res["total_eur"] == 1767.89
+    assert res["count"] == 9
+    by_owner = {g["key"]: g["total_eur"] for g in res["groups"]}
+    # me: 85.10 + 10.70 + 1400.00 = 1495.80
+    # partner: 44.20 + 29.90 + 17.99 + 180.00 = 272.09
+    assert by_owner == {"me": 1495.80, "partner": 272.09}
+    assert any("2 pending Gmail captures" in n for n in res["notes"])
+
+    # Excluding recurring
+    one_off_only = query_spending(data, include_recurring=False, group_by="month")
+    assert one_off_only["total_eur"] == 169.90
+    assert one_off_only["recurring_total_eur"] == 0.0
+    assert [g["key"] for g in one_off_only["groups"]] == ["2026-02", "2026-03"]
+
+
+def test_recurring_day31_clamping_without_drift():
+    row = {
+        "id": "r31",
+        "name": "Month-end bill",
+        "amount": 50.0,
+        "category": "Utilities",
+        "isRecurring": True,
+        "recurringFrequency": "monthly",
+        "date": "2026-01-31",
+        "owner": "me",
+    }
+    occs = occurrences_in_window(row, date(2026, 1, 1), date(2026, 4, 30))
+    assert [o["date"] for o in occs] == [
+        "2026-01-31",
+        "2026-02-28",
+        "2026-03-31",
+        "2026-04-30",
+    ]
+
+
+# --- 2. search_expenses -------------------------------------------------------
+
+def test_search_expenses_multi_token_and_filters():
+    data = _sample_data()
+    # Multi-token spanning vendor ("REWE") and name ("groceries")
+    res = search_expenses(data, query="rewe groceries")
+    assert res["count"] == 1
+    assert res["total_eur"] == 85.10
+    assert res["matches"][0]["id"] == "e1"
+    assert res["truncated"] is False
+
+    # Case-insensitive partial match across category + vendor
+    food_partner = search_expenses(data, query="food", owner="partner", min_amount=40.0)
+    assert food_partner["count"] == 1
+    assert food_partner["matches"][0]["vendor"] == "Alnatura"
+
+    # Truncation keeps exact total across all matches
+    all_food = search_expenses(data, query="food", limit=1)
+    assert all_food["count"] == 3
+    assert all_food["truncated"] is True
+    assert len(all_food["matches"]) == 1
+    assert all_food["matches"][0]["date"] == "2026-03-18"  # newest first
+    assert all_food["total_eur"] == 140.00  # 85.10 + 44.20 + 10.70
+
+
+# --- 3. compare_owners --------------------------------------------------------
+
+def test_compare_owners_breakdown_and_zero_partner_notes():
+    data = _sample_data()
+    cmp_res = compare_owners(data, start_date="2026-03-01", end_date="2026-03-20", include_recurring=False)
+    assert cmp_res["me"]["total_eur"] == 85.10
+    assert cmp_res["me"]["count"] == 1
+    assert cmp_res["me"]["by_category"] == {"Food": 85.10}
+    assert cmp_res["partner"]["total_eur"] == 74.10  # 44.20 + 29.90
+    assert cmp_res["partner"]["count"] == 2
+    assert cmp_res["partner"]["by_category"] == {"Food": 44.20, "Transport": 29.90}
+    assert cmp_res["combined"]["total_eur"] == 159.20
+    assert cmp_res["combined"]["by_category"] == {"Food": 129.30, "Transport": 29.90}
+    assert round(cmp_res["me"]["share_pct"] + cmp_res["partner"]["share_pct"], 2) == 100.0
+
+    # No partner expenses at all -> explicit note
+    me_only = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        expenses=[
+            {"id": "1", "name": "Coffee", "amount": 4.50, "category": "Food", "isRecurring": False, "date": "2026-03-19", "owner": "me"},
+        ],
+    )
+    res_no_partner = compare_owners(me_only)
+    assert res_no_partner["partner"]["count"] == 0
+    assert any("Partner has 0 expenses logged overall" in n for n in res_no_partner["notes"])
+
+    # Partner has expenses overall, just not in this window
+    res_empty_window = compare_owners(data, start_date="2026-01-01", end_date="2026-01-31", include_recurring=False)
+    assert res_empty_window["partner"]["count"] == 0
+    assert any("Partner has 0 expenses in this window" in n for n in res_empty_window["notes"])
+
+
+# --- 4. get_monthly_budget ----------------------------------------------------
+
+def test_get_monthly_budget_matches_cashflow_this_month_math():
+    data = _sample_data(pending_captures_count=1)
+    budget = get_monthly_budget(data)  # defaults to 2026-03
+    assert budget["month"] == "2026-03"
+    assert budget["window"] == {"from": "2026-03-01", "to": "2026-03-31"}
+    assert budget["income"] == {"salary_me": 4200.0, "salary_partner": 2800.0, "total": 7000.0}
+    # March one-offs: me=85.10, partner=44.20+29.90=74.10, total=159.20
+    assert budget["one_off_spend"] == {"total": 159.20, "me": 85.10, "partner": 74.10}
+    # Recurring bills monthly: Rent (1400) + Cleaner (60 * 52/12 = 260) = 1660.00
+    assert budget["recurring_bills_monthly"] == 1660.00
+    # Subscriptions monthly: Netflix (17.99) + Cloud Backup (120/12 = 10) = 27.99
+    assert budget["subscriptions_monthly"] == 27.99
+    # Essential monthly: Rent (1400) + Cleaner (260) = 1660.00 (one-off e1 is not recurring -> monthly_amount=0)
+    assert budget["essential_monthly"] == 1660.00
+    # Total monthly spend: 159.20 + 1660.00 + 27.99 = 1847.19
+    assert budget["total_monthly_spend"] == 1847.19
+    # Net surplus: 7000 - 1847.19 = 5152.81
+    assert budget["net_surplus"] == 5152.81
+    # Savings rate: 5152.81 / 7000 * 100 = 73.61%
+    assert budget["savings_rate_pct"] == 73.61
+    # Emergency fund contribution in March: 500.00 -> left_after_fund = 4652.81
+    assert budget["emergency_fund_contributed"] == 500.00
+    assert budget["left_after_fund"] == 4652.81
+    assert budget["over_after_fund"] == 0.0
+    assert any("1 pending Gmail capture is" in n for n in budget["notes"])
+
+
+# --- 5. get_recurring_and_subscriptions ---------------------------------------
+
+def test_get_recurring_and_subscriptions_explicit_and_heuristic():
+    data = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        expenses=[
+            # Explicit False overrides name regex ("Apple")
+            {
+                "id": "1",
+                "name": "Apple Equipment Lease",
+                "amount": 100.0,
+                "category": "Other",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "isSubscription": False,
+                "isEssential": True,
+                "date": "2026-01-01",
+                "owner": "me",
+            },
+            # Explicit True overrides category/essential
+            {
+                "id": "2",
+                "name": "Deutschlandticket",
+                "amount": 58.0,
+                "category": "Transport",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "isSubscription": True,
+                "isEssential": True,
+                "date": "2026-01-01",
+                "owner": "partner",
+            },
+            # Heuristic via non-essential monthly Entertainment (isSubscription=None)
+            {
+                "id": "3",
+                "name": "Cinema Pass",
+                "amount": 24.0,
+                "category": "Entertainment",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "isSubscription": None,
+                "isEssential": False,
+                "date": "2026-01-01",
+                "owner": "me",
+            },
+            # Quarterly bill
+            {
+                "id": "4",
+                "name": "Broadcast Fee",
+                "amount": 55.08,
+                "category": "Utilities",
+                "isRecurring": True,
+                "recurringFrequency": "quarterly",
+                "isSubscription": None,
+                "isEssential": True,
+                "date": "2026-01-01",
+                "owner": "me",
+            },
+        ],
+    )
+    res = get_recurring_and_subscriptions(data)
+    assert [b["id"] for b in res["bills"]] == ["1", "4"]
+    assert [s["id"] for s in res["subscriptions"]] == ["2", "3"]
+    assert res["bills_monthly_eur"] == 118.36  # 100 + 55.08/3 (18.36)
+    assert res["bills_annualized_eur"] == 1420.32
+    assert res["subscriptions_monthly_eur"] == 82.0  # 58 + 24
+    assert res["subscriptions_annualized_eur"] == 984.0
+    assert res["total_monthly_eur"] == 200.36
+
+    partner_only = get_recurring_and_subscriptions(data, owner="partner")
+    assert partner_only["bills"] == []
+    assert [s["id"] for s in partner_only["subscriptions"]] == ["2"]
+    assert partner_only["total_monthly_eur"] == 58.0
+
+
+# --- 6. get_financial_overview ------------------------------------------------
+
+def test_get_financial_overview_assets_loans_runway_and_history():
+    data = _sample_data(pending_captures_count=3)
+    ov = get_financial_overview(data)
+
+    # Assets:
+    # cash = 15000
+    # stocks = 10*200 (2000) + 5*180 (900, fallback from 0) + 2*350 (700) = 3600
+    # mutual_funds = 25000, gold = 3000, other = 2000 -> total = 48600
+    assert ov["assets"] == {
+        "cash": 15000.0,
+        "stocks": 3600.0,
+        "mutual_funds": 25000.0,
+        "gold": 3000.0,
+        "other": 2000.0,
+        "total": 48600.0,
+    }
+
+    # Loans:
+    # l1: PMT=300, 6% annual (0.5%/mo), 24 months left -> 300 * (1 - 1.005^-24)/0.005 = 6768.86
+    # l2: stored balance 2000.00
+    loans_by_id = {l["id"]: l for l in ov["loans"]["items"]}
+    assert loans_by_id["l1"]["balance_source"] == "schedule"
+    assert loans_by_id["l1"]["current_balance"] == 6768.86
+    assert loans_by_id["l1"]["monthly_interest"] == 33.84
+    assert loans_by_id["l1"]["installments_left"] == 24
+    assert loans_by_id["l1"]["payoff_month"] == "2028-03"
+    assert loans_by_id["l2"]["balance_source"] == "stored"
+    assert loans_by_id["l2"]["current_balance"] == 2000.0
+    assert ov["loans"]["total_balance"] == 8768.86
+    assert ov["loans"]["total_monthly_payment"] == 300.0
+    assert ov["loans"]["avalanche_order"] == ["Car Loan", "Family Loan"]
+
+    # Net worth = 48600 - 8768.86 = 39831.14
+    assert ov["total_liabilities"] == 8768.86
+    assert ov["net_worth"] == 39831.14
+
+    # Emergency fund: current=9000, target=12000, gap=3000, essentials=1660 -> runway = 9000/1660 = 5.42
+    ef = ov["emergency_fund"]
+    assert ef["target"] == 12000.0
+    assert ef["current"] == 9000.0
+    assert ef["gap"] == 3000.0
+    assert ef["percent"] == 75.0
+    assert ef["monthly_essentials"] == 1660.0
+    assert ef["runway_months"] == 5.42
+
+    # Savings goal counts only cash (15000) + mutualFunds (25000) = 40000
+    assert ov["savings_goal"]["current_progress"] == 40000.0
+    assert ov["savings_goal"]["gap"] == 10000.0
+    assert ov["savings_goal"]["percent"] == 80.0
+
+    # FIRE preserved
+    assert ov["fire"]["targetNumber"] == 900000
+
+    # Recent savings history: latest 6 snapshots newest first (h8 down to h3)
+    assert [h["id"] for h in ov["recent_savings_history"]] == ["h8", "h7", "h6", "h5", "h4", "h3"]
+    assert any("3 pending Gmail captures" in n for n in ov["notes"])
+
+
+def test_financial_overview_remaining_loan_fallback_and_zero_essentials():
+    data = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        finances_blob={
+            "netWorthData": {"accumulatedSavings": 5000.0, "remainingLoan": 1200.0},
+            "emergencyFund": {"targetAmount": 6000.0, "currentAmount": 5000.0},
+        },
+    )
+    ov = get_financial_overview(data)
+    assert ov["total_liabilities"] == 1200.0
+    assert ov["net_worth"] == 3800.0
+    assert ov["emergency_fund"]["runway_months"] is None
+    assert any("remainingLoan" in n for n in ov["notes"])

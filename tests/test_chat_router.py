@@ -1,0 +1,333 @@
+"""Tests for the Personal Finance Chat router (/api/chat/*) and Supabase loader."""
+from __future__ import annotations
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.test import TestModel
+
+import api.routers.chat as chat_router
+from api.chat.agent import finance_chat_agent
+from api.dependencies import get_current_user_id
+
+
+class FakeQuery:
+    def __init__(self, table_name: str, store: dict):
+        self._table_name = table_name
+        self._store = store
+        self._filters: list[tuple[str, object]] = []
+        self._order_col: str | None = None
+        self._order_desc: bool = False
+        self._limit: int | None = None
+        self._select_cols: str = "*"
+
+    def select(self, columns: str, *_a, **_k):
+        self._select_cols = columns
+        if self._table_name in self._store.get("_missing_tables", set()):
+            raise Exception(f"relation public.{self._table_name} does not exist")
+        missing_cols = self._store.get("_missing_columns", {}).get(self._table_name, set())
+        for col in missing_cols:
+            if col in columns:
+                raise Exception(f"column {self._table_name}.{col} does not exist")
+        return self
+
+    def eq(self, key: str, value):
+        self._filters.append((key, value))
+        return self
+
+    def order(self, col: str, *, desc: bool = False):
+        self._order_col = col
+        self._order_desc = desc
+        return self
+
+    def limit(self, n: int):
+        self._limit = n
+        return self
+
+    def execute(self):
+        rows = list(self._store.get(self._table_name, []))
+        matched = [
+            dict(r)
+            for r in rows
+            if all(r.get(k) == v for k, v in self._filters)
+        ]
+        if self._order_col:
+            matched.sort(key=lambda r: str(r.get(self._order_col) or ""), reverse=self._order_desc)
+        if self._limit is not None:
+            matched = matched[: self._limit]
+        return type("Resp", (), {"data": matched})()
+
+
+class FakeSupabase:
+    def __init__(self, store: dict):
+        self._store = store
+
+    def table(self, name: str):
+        return FakeQuery(name, self._store)
+
+
+def _build_app() -> FastAPI:
+    app = FastAPI()
+    app.include_router(chat_router.router, prefix="/api")
+    return app
+
+
+@pytest.fixture
+def store() -> dict:
+    from api.chat.analytics import today_berlin
+
+    today = today_berlin().isoformat()
+    return {
+        "user_expenses": [
+            {
+                "id": "e1",
+                "user_key": "user-1",
+                "name": "REWE Groceries",
+                "vendor": "REWE",
+                "amount": 64.50,
+                "category": "Food",
+                "is_recurring": False,
+                "recurring_frequency": None,
+                "is_subscription": None,
+                "is_essential": True,
+                "owner": "me",
+                "date": today,
+                "deleted": False,
+            },
+            {
+                "id": "e2",
+                "user_key": "user-1",
+                "name": "DM Drogerie",
+                "vendor": "DM",
+                "amount": 35.50,
+                "category": "Other",
+                "is_recurring": False,
+                "recurring_frequency": None,
+                "is_subscription": None,
+                "is_essential": False,
+                "owner": "partner",
+                "date": today,
+                "deleted": False,
+            },
+            {
+                "id": "e-deleted",
+                "user_key": "user-1",
+                "name": "Deleted item",
+                "amount": 999.0,
+                "category": "Other",
+                "is_recurring": False,
+                "owner": "me",
+                "date": today,
+                "deleted": True,
+            },
+            {
+                "id": "e-other-user",
+                "user_key": "user-2",
+                "name": "Secret",
+                "amount": 500.0,
+                "category": "Food",
+                "is_recurring": False,
+                "owner": "partner",
+                "date": today,
+                "deleted": False,
+            },
+        ],
+        "user_finances": [
+            {
+                "user_key": "user-1",
+                "data": {
+                    "netWorthData": {"accumulatedSavings": 10000.0},
+                    "emergencyFund": {"targetAmount": 12000.0, "currentAmount": 10000.0},
+                    "loans": [],
+                    "stocks": [],
+                    "portfolio": [],
+                },
+            }
+        ],
+        "user_income": [
+            {"user_key": "user-1", "salary_me": 4000.0, "salary_partner": 2500.0},
+        ],
+        "user_savings_history": [
+            {"id": "h1", "user_key": "user-1", "created_at": "2026-03-01T00:00:00Z", "net_worth": 10000.0},
+        ],
+        "gmail_pending_captures": [
+            {"id": "p1", "user_key": "user-1", "status": "pending"},
+            {"id": "p2", "user_key": "user-1", "status": "confirmed"},
+        ],
+        "gmail_connections": [
+            {"user_key": "user-1", "owner": "me"},
+            {"user_key": "user-1", "owner": "partner"},
+        ],
+    }
+
+
+@pytest.fixture
+def app_and_client(monkeypatch, store):
+    app = _build_app()
+    app.dependency_overrides[get_current_user_id] = lambda: "user-1"
+    fake = FakeSupabase(store)
+    monkeypatch.setattr(chat_router, "get_supabase_client", lambda: fake)
+    yield app, TestClient(app)
+    app.dependency_overrides.clear()
+
+
+# --- GET /api/chat/status -----------------------------------------------------
+
+def test_chat_status_counts_and_config(monkeypatch, app_and_client):
+    _app, client = app_and_client
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-5.1")
+
+    resp = client.get("/api/chat/status")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "configured": True,
+        "model": "gpt-5.1",
+        "expense_count": 2,
+        "me_expense_count": 1,
+        "partner_expense_count": 1,
+        "pending_captures_count": 1,
+        "connected_owners": ["me", "partner"],
+    }
+
+
+def test_chat_status_pre_migration_fallbacks(monkeypatch, store, app_and_client):
+    _app, client = app_and_client
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    store["_missing_columns"] = {"user_expenses": {"owner", "is_subscription"}}
+    store["_missing_tables"] = {"gmail_pending_captures", "gmail_connections"}
+    for row in store["user_expenses"]:
+        row.pop("owner", None)
+        row.pop("is_subscription", None)
+
+    resp = client.get("/api/chat/status")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["configured"] is False
+    assert body["expense_count"] == 2
+    assert body["me_expense_count"] == 2
+    assert body["partner_expense_count"] == 0
+    assert body["pending_captures_count"] == 0
+    assert body["connected_owners"] == []
+
+
+# --- POST /api/chat/ask -------------------------------------------------------
+
+def test_chat_ask_invokes_tools_with_test_model(app_and_client):
+    import json
+
+    _app, client = app_and_client
+    model = TestModel(call_tools=["compare_owners", "get_financial_overview"])
+
+    with finance_chat_agent.override(model=model):
+        resp = client.post(
+            "/api/chat/ask",
+            json={"message": "Compare my spending vs my wife's and summarize our net worth"},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["tools_used"] == ["compare_owners", "get_financial_overview"]
+    assert body["pending_captures_count"] == 1
+    assert len(body["data_as_of"]) == 10
+    parsed = json.loads(body["reply"])
+    # Deleted expense (999.0) and other user's expense (500.0) are excluded
+    assert parsed["compare_owners"]["me"]["total_eur"] == 64.5
+    assert parsed["compare_owners"]["partner"]["total_eur"] == 35.5
+    assert parsed["compare_owners"]["combined"]["total_eur"] == 100.0
+    assert parsed["get_financial_overview"]["net_worth"] == 10000.0
+
+
+def test_chat_ask_all_six_tools_run_cleanly(app_and_client):
+    _app, client = app_and_client
+    with finance_chat_agent.override(model=TestModel()):
+        resp = client.post("/api/chat/ask", json={"message": "Give me a full household report"})
+
+    assert resp.status_code == 200
+    assert set(resp.json()["tools_used"]) == {
+        "query_spending",
+        "search_expenses",
+        "compare_owners",
+        "get_monthly_budget",
+        "get_recurring_and_subscriptions",
+        "get_financial_overview",
+    }
+
+
+def test_chat_ask_passes_history_to_model(app_and_client):
+    _app, client = app_and_client
+    seen_contents: list[str] = []
+
+    def inspect_messages(messages, info: AgentInfo):
+        for msg in messages:
+            for part in msg.parts:
+                content = getattr(part, "content", None)
+                if isinstance(content, str):
+                    seen_contents.append(content)
+        from pydantic_ai.messages import ModelResponse, TextPart
+        return ModelResponse(parts=[TextPart(content="Checked your history.")])
+
+    with finance_chat_agent.override(model=FunctionModel(inspect_messages)):
+        resp = client.post(
+            "/api/chat/ask",
+            json={
+                "message": "What about last month?",
+                "history": [
+                    {"role": "user", "content": "How much did we spend on Food?"},
+                    {"role": "assistant", "content": "You spent €64.50 on Food."},
+                ],
+            },
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["reply"] == "Checked your history."
+    assert "How much did we spend on Food?" in seen_contents
+    assert "You spent €64.50 on Food." in seen_contents
+    assert "What about last month?" in seen_contents
+
+
+def test_chat_ask_503_when_openai_key_missing(monkeypatch, app_and_client):
+    _app, client = app_and_client
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    resp = client.post("/api/chat/ask", json={"message": "How much did we spend?"})
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "LLM_UNAVAILABLE"
+
+
+def test_chat_ask_503_when_model_errors(app_and_client):
+    _app, client = app_and_client
+
+    def boom(messages, info: AgentInfo):
+        raise RuntimeError("upstream timeout")
+
+    with finance_chat_agent.override(model=FunctionModel(boom)):
+        resp = client.post("/api/chat/ask", json={"message": "How much did we spend?"})
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "LLM_UNAVAILABLE"
+    assert "upstream timeout" in resp.json()["detail"]["message"]
+
+
+def test_chat_ask_validation_rejects_empty_and_oversized_inputs(app_and_client):
+    _app, client = app_and_client
+    with finance_chat_agent.override(model=TestModel()):
+        assert client.post("/api/chat/ask", json={"message": ""}).status_code == 422
+        assert client.post("/api/chat/ask", json={"message": "   "}).status_code == 422
+        assert client.post("/api/chat/ask", json={"message": "x" * 2001}).status_code == 422
+        too_many_turns = [{"role": "user", "content": "hi"} for _ in range(21)]
+        assert client.post("/api/chat/ask", json={"message": "hi", "history": too_many_turns}).status_code == 422
+
+
+def test_chat_endpoints_require_authentication(app_and_client):
+    app, client = app_and_client
+    app.dependency_overrides.clear()
+
+    assert client.get("/api/chat/status").status_code == 401
+    assert client.post("/api/chat/ask", json={"message": "hello"}).status_code == 401
