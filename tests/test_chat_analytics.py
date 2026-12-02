@@ -911,3 +911,72 @@ def test_forecast_expenses_invalid_month_counts_raise_value_error(bad_val):
         forecast_expenses(data, months_ahead=bad_val)
     with pytest.raises(ValueError, match="lookback_months"):
         forecast_expenses(data, lookback_months=bad_val)
+
+
+def test_include_recurring_false_excludes_recurring_and_explicit_subscriptions():
+    data = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        expenses=[
+            {
+                "id": "r1",
+                "name": "Rent",
+                "amount": 1400.0,
+                "category": "Housing",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "isSubscription": False,
+                "date": "2026-01-01",
+                "owner": "me",
+            },
+            {
+                "id": "r2",
+                "name": "Spotify",
+                "amount": 10.99,
+                "category": "Entertainment",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "isSubscription": True,
+                "date": "2026-01-05",
+                "owner": "me",
+            },
+            {
+                "id": "s1",
+                "name": "Annual Gym Pass",
+                "amount": 240.0,
+                "category": "Other",
+                "isRecurring": False,
+                "isSubscription": True,
+                "date": "2026-03-10",
+                "owner": "me",
+            },
+            {
+                "id": "o1",
+                "name": "Apple Store Cable",
+                "amount": 29.0,
+                "category": "Other",
+                "isRecurring": False,
+                "isSubscription": None,
+                "date": "2026-03-12",
+                "owner": "me",
+            },
+        ],
+    )
+
+    spend = query_spending(data, last_days=30, include_recurring=False)
+    assert spend["total_eur"] == 29.0
+    assert spend["count"] == 1
+    assert [e["id"] for e in spend["top_expenses"]] == ["o1"]
+    assert any("Recurring expenses and subscriptions are excluded" in n for n in spend["notes"])
+
+    cmp_res = compare_owners(data, last_days=30, include_recurring=False)
+    assert cmp_res["combined"]["total_eur"] == 29.0
+    assert cmp_res["combined"]["count"] == 1
+
+    search_excluded = search_expenses(data, query="", include_recurring=False)
+    assert search_excluded["count"] == 1
+    assert [m["id"] for m in search_excluded["matches"]] == ["o1"]
+    assert search_excluded["include_recurring"] is False
+    assert any("Recurring expenses and subscriptions are excluded" in n for n in search_excluded["notes"])
+
+    search_all = search_expenses(data, query="", include_recurring=True)
+    assert search_all["count"] == 4

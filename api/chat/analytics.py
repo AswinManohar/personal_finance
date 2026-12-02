@@ -339,6 +339,10 @@ def _resolve_default_window(
     return lo, hi, notes
 
 
+def _is_recurring_or_subscription(expense: dict) -> bool:
+    return bool(expense.get("isRecurring")) or expense.get("isSubscription") is True
+
+
 def _collect_window_entries(
     expenses: list[dict],
     lo: date,
@@ -363,9 +367,10 @@ def _collect_window_entries(
         if cat_lower and row_cat.lower() != cat_lower:
             continue
 
+        if not include_recurring and _is_recurring_or_subscription(e):
+            continue
+
         if e.get("isRecurring"):
-            if not include_recurring:
-                continue
             for occ in occurrences_in_window(e, lo, hi):
                 recurring_total += occ["amount_decimal"]
                 entries.append(occ)
@@ -478,7 +483,7 @@ def query_spending(
     if include_recurring:
         notes.append("Recurring expenses are counted by their due-date occurrences inside the window.")
     else:
-        notes.append("Recurring expenses are excluded from this query.")
+        notes.append("Recurring expenses and subscriptions are excluded from this query.")
 
     if owner_norm == "partner" and not any(_owner(e) == "partner" for e in data.expenses):
         notes.append("No partner expenses are logged yet.")
@@ -515,6 +520,7 @@ def search_expenses(
     category: Optional[str] = None,
     min_amount: Optional[float] = None,
     max_amount: Optional[float] = None,
+    include_recurring: bool = True,
     limit: int = 25,
 ) -> dict:
     owner_norm = _normalize_owner_filter(owner)
@@ -555,6 +561,9 @@ def search_expenses(
 
     matched: list[tuple[dict, Decimal, str]] = []
     for e in data.expenses:
+        if not include_recurring and _is_recurring_or_subscription(e):
+            continue
+
         row_owner = _owner(e)
         if owner_norm != "all" and row_owner != owner_norm:
             continue
@@ -588,6 +597,9 @@ def search_expenses(
     total = sum((amt for _, amt, _ in matched), Decimal(0))
     truncated = len(matched) > clamped_limit
 
+    if not include_recurring:
+        notes.append("Recurring expenses and subscriptions are excluded from this search.")
+
     if truncated:
         notes.append(f"Showing first {clamped_limit} of {len(matched)} matching expenses; total reflects all {len(matched)} matches.")
 
@@ -600,6 +612,7 @@ def search_expenses(
         "query": query,
         "owner": owner_norm,
         "window": window,
+        "include_recurring": include_recurring,
         "total_eur": q2(total),
         "count": len(matched),
         "truncated": truncated,
@@ -681,7 +694,7 @@ def compare_owners(
     if include_recurring:
         notes.append("Recurring expenses are counted by their due-date occurrences inside the window.")
     else:
-        notes.append("Recurring expenses are excluded from this comparison.")
+        notes.append("Recurring expenses and subscriptions are excluded from this comparison.")
 
     pending = _pending_note(data)
     if pending:

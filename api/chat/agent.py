@@ -47,7 +47,12 @@ _SYSTEM_PROMPT = (
     "5. Map pronouns accurately: 'my' / 'I' -> owner='me'; 'my wife' / 'wife' / "
     "'partner' / 'her' -> owner='partner'; 'we' / 'us' / 'our' / 'both' / "
     "'household' -> owner='all'.\n"
-    "6. Keep answers clear, direct, and concise with short markdown breakdowns when helpful."
+    "6. When calculating or analyzing overspending (e.g. 'Where are we overspending?', "
+    "'overspending', or where to cut variable spending), always exclude recurring expenses "
+    "and subscriptions: pass include_recurring=False to query_spending, compare_owners, and "
+    "search_expenses, do not count recurring bills or subscriptions as overspending, and "
+    "state explicitly that recurring expenses and subscriptions are excluded.\n"
+    "7. Keep answers clear, direct, and concise with short markdown breakdowns when helpful."
 )
 
 
@@ -85,6 +90,7 @@ def query_spending(
 
     Pass last_days (positive integer) for relative windows ending today (or end_date).
     Defaults to the last 30 days ending today when start_date, end_date, and last_days are omitted.
+    Set include_recurring=False to exclude recurring expenses and subscriptions (always use include_recurring=False for overspending analysis).
     """
     ctx.deps.tools_used.append("query_spending")
     try:
@@ -113,9 +119,13 @@ def search_expenses(
     category: Optional[str] = None,
     min_amount: Optional[float] = None,
     max_amount: Optional[float] = None,
+    include_recurring: bool = True,
     limit: int = 25,
 ) -> dict:
-    """Search expenses by name, vendor, or category with optional owner, date (start_date/end_date or last_days), and amount filters."""
+    """Search expenses by name, vendor, or category with optional owner, date (start_date/end_date or last_days), amount, and include_recurring filters.
+
+    Set include_recurring=False to exclude recurring expenses and subscriptions (always use include_recurring=False for overspending analysis).
+    """
     ctx.deps.tools_used.append("search_expenses")
     try:
         return _analytics.search_expenses(
@@ -128,6 +138,7 @@ def search_expenses(
             category=category,
             min_amount=min_amount,
             max_amount=max_amount,
+            include_recurring=include_recurring,
             limit=limit,
         )
     except ValueError as exc:
@@ -147,6 +158,7 @@ def compare_owners(
 
     Pass last_days (positive integer) for relative windows ending today (or end_date), or explicit start_date/end_date.
     Defaults to the last 30 days ending today when omitted.
+    Set include_recurring=False to exclude recurring expenses and subscriptions (always use include_recurring=False for overspending analysis).
     """
     ctx.deps.tools_used.append("compare_owners")
     try:

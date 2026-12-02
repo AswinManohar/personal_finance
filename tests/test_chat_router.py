@@ -459,3 +459,25 @@ def test_chat_ask_compare_owners_invalid_last_days_returns_error_dict(app_and_cl
     assert isinstance(tool_returns[0], dict)
     assert "error" in tool_returns[0]
     assert "last_days" in tool_returns[0]["error"]
+
+
+def test_chat_ask_instructions_exclude_recurring_and_subscriptions_for_overspending(app_and_client):
+    from pydantic_ai.messages import ModelResponse, TextPart
+
+    _app, client = app_and_client
+    captured_instructions: list[str] = []
+
+    def inspect_instructions(messages, info: AgentInfo):
+        captured_instructions.append(info.instructions or "")
+        return ModelResponse(parts=[TextPart(content="Checked overspending rules.")])
+
+    with finance_chat_agent.override(model=FunctionModel(inspect_instructions)):
+        resp = client.post(
+            "/api/chat/ask",
+            json={"message": "Where are we overspending?"},
+        )
+
+    assert resp.status_code == 200
+    assert len(captured_instructions) == 1
+    assert "overspending" in captured_instructions[0].lower()
+    assert "include_recurring=False" in captured_instructions[0]
