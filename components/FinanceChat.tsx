@@ -37,6 +37,7 @@ const STARTER_PROMPTS = [
   "Compare my spending vs my wife's in the last 30 days",
   'Which debt should we pay off first?',
   'What are our recurring bills and subscriptions?',
+  'Forecast our expenses for the next 3 months',
 ] as const;
 
 export const FinanceChat: React.FC<FinanceChatProps> = ({ isGuest, onNavigate }) => {

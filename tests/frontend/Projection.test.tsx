@@ -249,4 +249,134 @@ describe('Projection screen', () => {
       income: { salaryMe: 5000, salaryPartner: 1000 },
     });
   });
+
+  describe('Expense forecast section', () => {
+    const monthDate = (monthsDelta: number, day = 15): string =>
+      localYmd(new Date(today.getFullYear(), today.getMonth() + monthsDelta, day));
+
+    const forecastFixtureExpenses: Expense[] = [
+      {
+        id: 'f-rent',
+        name: 'Rent',
+        amount: 1200,
+        category: ExpenseCategory.HOUSING,
+        isRecurring: true,
+        recurringFrequency: 'monthly',
+        date: monthDate(-6, 1),
+      },
+      {
+        id: 'f-m3',
+        name: 'Three months ago food',
+        amount: 300,
+        category: ExpenseCategory.FOOD,
+        isRecurring: false,
+        date: monthDate(-3, 10),
+      },
+      {
+        id: 'f-m2',
+        name: 'Two months ago food',
+        amount: 600,
+        category: ExpenseCategory.FOOD,
+        isRecurring: false,
+        date: monthDate(-2, 10),
+      },
+      {
+        id: 'f-m1',
+        name: 'Last month food',
+        amount: 300,
+        category: ExpenseCategory.FOOD,
+        isRecurring: false,
+        date: monthDate(-1, 10),
+      },
+      // Current-month one-off so autoSpend differs from the 3-month baseline forecast (1600)
+      {
+        id: 'f-now',
+        name: 'Current month spike',
+        amount: 1000,
+        category: ExpenseCategory.OTHER,
+        isRecurring: false,
+        date: localYmd(today),
+      },
+    ];
+
+    it('renders the 3-month expense forecast and switches between 3M, 6M, and 12M horizons', () => {
+      render(
+        <Projection
+          expenses={forecastFixtureExpenses}
+          income={baseIncome}
+          setIncome={() => {}}
+          netWorthData={baseNetWorth}
+          setNetWorthData={() => {}}
+          loans={[]}
+        />,
+      );
+
+      const section = screen.getByTestId('expense-forecast-section');
+      expect(section).toBeTruthy();
+      expect(screen.getByTestId('forecast-monthly-hero').textContent).toBe('€1,600/mo');
+      expect(section.textContent).toContain('€1,200 recurring · €400 variable avg');
+      expect(section.textContent).toContain('Next 3 months: €4,800 · Range €1,500–€1,800/mo');
+      expect(section.textContent).not.toContain('had no one-off expenses logged');
+
+      // 3 baseline actual rows + 3 forecast rows initially
+      expect(section.querySelectorAll('[data-testid^="forecast-row-actual-"]')).toHaveLength(3);
+      expect(section.querySelectorAll('[data-testid^="forecast-row-future-"]')).toHaveLength(3);
+
+      fireEvent.click(screen.getByRole('button', { name: '6M' }));
+      expect(section.textContent).toContain('Next 6 months: €9,600');
+      expect(section.querySelectorAll('[data-testid^="forecast-row-future-"]')).toHaveLength(6);
+
+      fireEvent.click(screen.getByRole('button', { name: '12M' }));
+      expect(section.textContent).toContain('Next 12 months: €19,200');
+      expect(section.querySelectorAll('[data-testid^="forecast-row-future-"]')).toHaveLength(12);
+    });
+
+    it('shows the empty baseline month caveat when a baseline month has no one-off expenses', () => {
+      const partialExpenses = forecastFixtureExpenses.filter(e => e.id !== 'f-m3');
+
+      render(
+        <Projection
+          expenses={partialExpenses}
+          income={baseIncome}
+          setIncome={() => {}}
+          netWorthData={baseNetWorth}
+          setNetWorthData={() => {}}
+          loans={[]}
+        />,
+      );
+
+      const section = screen.getByTestId('expense-forecast-section');
+      // Recurring 1200 + (600 + 300)/3 = 1500; active 2-month pace = 1200 + 450 = 1650
+      expect(screen.getByTestId('forecast-monthly-hero').textContent).toBe('€1,500/mo');
+      expect(section.textContent).toContain('had no one-off expenses logged.');
+      expect(section.textContent).toContain('Active 2-month pace is €1,650/mo.');
+    });
+
+    it('applies the forecast monthly total to Monthly spending and recalculates the projection hero', () => {
+      render(
+        <Projection
+          expenses={forecastFixtureExpenses}
+          income={baseIncome}
+          setIncome={() => {}}
+          netWorthData={baseNetWorth}
+          setNetWorthData={() => {}}
+          loans={[]}
+        />,
+      );
+
+      const spendInput = screen.getByLabelText(/monthly spending/i) as HTMLInputElement;
+      const expectedAuto = computeAutoMonthlySpend(forecastFixtureExpenses, today);
+      expect(expectedAuto).not.toBe(1600);
+      expect(spendInput.value).toBe(String(expectedAuto));
+      const heroBefore = screen.getByTestId('projection-hero').textContent;
+
+      fireEvent.click(screen.getByRole('button', { name: 'Use in projection' }));
+
+      expect(spendInput.value).toBe('1600');
+      expect(screen.getByRole('button', { name: 'Applied to projection' })).toBeTruthy();
+      expect(screen.getByText('Custom')).toBeTruthy();
+      expect(screen.getByText('Saving €3,400/mo today')).toBeTruthy();
+      expect(screen.getByTestId('projection-hero').textContent).not.toBe(heroBefore);
+    });
+  });
 });

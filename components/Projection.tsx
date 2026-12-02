@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Expense, IncomeState, Loan, NetWorthState } from '../types';
 import { localYmd } from '../utils/expenseDate';
+import { forecastExpenses } from '../utils/expenseForecast';
 import { currentBalance, monthlyAmount, num } from '../utils/finance';
 
 export interface ProjectionProps {
@@ -16,6 +17,8 @@ export interface ProjectionProps {
 export type HorizonYears = 1 | 2 | 3 | 5;
 
 const HORIZONS: readonly HorizonYears[] = [1, 2, 3, 5];
+
+const FORECAST_HORIZONS: readonly (3 | 6 | 12)[] = [3, 6, 12];
 
 const MILESTONES: readonly [number, string][] = [
   [6, '6 months'],
@@ -127,12 +130,17 @@ export const Projection: React.FC<ProjectionProps> = ({
   onSync,
 }) => {
   const [horizon, setHorizon] = useState<HorizonYears>(2);
+  const [forecastMonths, setForecastMonths] = useState<3 | 6 | 12>(3);
   const [rate, setRate] = useState<number>(2.5);
   const [cashDraft, setCashDraft] = useState<string | null>(null);
   const [incomeDraft, setIncomeDraft] = useState<string | null>(null);
   const [spendDraft, setSpendDraft] = useState<string | null>(null);
 
   const autoSpend = useMemo(() => computeAutoMonthlySpend(expenses), [expenses]);
+  const expenseForecast = useMemo(
+    () => forecastExpenses(expenses, { lookbackMonths: 3, monthsAhead: forecastMonths }),
+    [expenses, forecastMonths],
+  );
   const propCash = num(netWorthData.accumulatedSavings);
   const propIncome = num(income.salaryMe) + num(income.salaryPartner);
 
@@ -258,6 +266,26 @@ export const Projection: React.FC<ProjectionProps> = ({
     }
   };
 
+  const baselineRangeLabel =
+    expenseForecast.baselineMonths.length > 0
+      ? `${expenseForecast.baselineMonths[0].label} – ${expenseForecast.baselineMonths[expenseForecast.baselineMonths.length - 1].label}`
+      : '';
+  const roundedForecastMonthly = Math.round(expenseForecast.expectedMonthlyTotal);
+  const isForecastApplied = hasCustomSpend && roundedForecastMonthly === monthlySpending;
+  const emptyBaselineLabels = expenseForecast.baselineMonths
+    .filter(m => m.oneOffCount === 0)
+    .map(m => m.label);
+  const emptyLabels =
+    emptyBaselineLabels.length <= 1
+      ? emptyBaselineLabels.join('')
+      : `${emptyBaselineLabels.slice(0, -1).join(', ')} and ${emptyBaselineLabels[emptyBaselineLabels.length - 1]}`;
+  const maxScheduleTotal = Math.max(
+    1,
+    ...expenseForecast.baselineMonths.map(m => m.total),
+    ...expenseForecast.forecastMonths.map(m => m.expectedTotal),
+  );
+  const topForecastCategories = expenseForecast.byCategory.slice(0, 6);
+
   return (
     <section data-screen-label="Projection" className="flex flex-col gap-8">
       <div className="flex flex-col gap-4">
@@ -363,6 +391,150 @@ export const Projection: React.FC<ProjectionProps> = ({
             </div>
           );
         })}
+      </div>
+
+      <div data-testid="expense-forecast-section" className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="m-0 text-[15px] font-medium tracking-[-0.01em] text-[#0B0B0C]">
+            Expense forecast
+          </h2>
+
+          <div
+            role="group"
+            aria-label="Expense forecast horizon"
+            className="inline-flex gap-0.5 bg-[#F0F0ED] rounded-[10px] p-[3px]"
+          >
+            {FORECAST_HORIZONS.map(m => {
+              const active = forecastMonths === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setForecastMonths(m)}
+                  className={`border-0 rounded-[7px] px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-white text-[#0B0B0C] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                      : 'bg-transparent text-[#71717A]'
+                  }`}
+                >
+                  {m}M
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#EAEAE7] rounded-[14px] p-4 flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <span className="text-[12px] text-[#71717A]">
+              Based on past 3 months{baselineRangeLabel ? ` · ${baselineRangeLabel}` : ''}
+            </span>
+            <div className="flex items-baseline justify-between gap-3 flex-wrap">
+              <div
+                data-testid="forecast-monthly-hero"
+                className="text-[28px] font-medium tracking-[-0.03em] leading-none tabular-nums text-[#0B0B0C]"
+              >
+                {fmtEur(expenseForecast.expectedMonthlyTotal)}/mo
+              </div>
+              <button
+                type="button"
+                onClick={() => setSpendDraft(String(roundedForecastMonthly))}
+                className={`border-0 rounded-[8px] px-3 py-1.5 text-[12px] font-medium cursor-pointer transition-colors ${
+                  isForecastApplied
+                    ? 'bg-[#F0F0ED] text-[#71717A]'
+                    : 'bg-[#0B0B0C] text-[#FAFAF9] hover:opacity-90'
+                }`}
+              >
+                {isForecastApplied ? 'Applied to projection' : 'Use in projection'}
+              </button>
+            </div>
+            <span className="text-[13px] text-[#71717A] tabular-nums">
+              {fmtEur(expenseForecast.recurringMonthlyBaseline)} recurring · {fmtEur(expenseForecast.avgVariableMonthly)} variable avg
+            </span>
+            <span className="text-[12px] text-[#71717A] tabular-nums">
+              Next {forecastMonths} months: {fmtEur(expenseForecast.horizonTotal)} · Range {fmtEur(expenseForecast.lowMonthlyTotal)}–{fmtEur(expenseForecast.highMonthlyTotal)}/mo
+            </span>
+          </div>
+
+          {expenseForecast.emptyBaselineMonths.length > 0 &&
+            expenseForecast.activeOnlyMonthlyTotal !== null && (
+              <p className="m-0 rounded-[10px] bg-[#FAFAF9] border border-[#F0F0ED] px-3 py-2 text-[12px] leading-[1.45] text-[#71717A] tabular-nums">
+                {emptyLabels} had no one-off expenses logged. Active {expenseForecast.activeMonthsCount}-month pace is {fmtEur(expenseForecast.activeOnlyMonthlyTotal)}/mo.
+              </p>
+            )}
+
+          <div className="border-t border-[#F0F0ED] pt-3.5 flex flex-col gap-2">
+            <span className="text-[12px] font-medium text-[#71717A]">Monthly schedule</span>
+            <div className="flex flex-col gap-1.5">
+              {expenseForecast.baselineMonths.map(m => {
+                const pct = Math.max(0, Math.min(100, (m.total / maxScheduleTotal) * 100));
+                return (
+                  <div
+                    key={`actual-${m.month}`}
+                    data-testid={`forecast-row-actual-${m.month}`}
+                    className="grid grid-cols-[54px_52px_1fr_auto] items-center gap-2 text-[13px] text-[#71717A] min-h-[26px]"
+                  >
+                    <span>{m.label}</span>
+                    <span className="text-[11px] text-[#A1A1AA]">Actual</span>
+                    <div className="h-1.5 rounded-full bg-[#F0F0ED] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#A1A1AA]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="tabular-nums text-right min-w-[58px]">{fmtEur(m.total)}</span>
+                  </div>
+                );
+              })}
+
+              {expenseForecast.forecastMonths.map(m => {
+                const pct = Math.max(0, Math.min(100, (m.expectedTotal / maxScheduleTotal) * 100));
+                return (
+                  <div
+                    key={`forecast-${m.month}`}
+                    data-testid={`forecast-row-future-${m.month}`}
+                    className="grid grid-cols-[54px_52px_1fr_auto] items-center gap-2 text-[13px] text-[#0B0B0C] min-h-[26px]"
+                  >
+                    <span className="font-medium">{m.label}</span>
+                    <span className="text-[11px] text-[#71717A]">Forecast</span>
+                    <div className="h-1.5 rounded-full bg-[#F0F0ED] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#0B0B0C]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="tabular-nums font-medium text-right min-w-[58px]">
+                      {fmtEur(m.expectedTotal)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {topForecastCategories.length > 0 && (
+            <div className="border-t border-[#F0F0ED] pt-3.5 flex flex-col gap-2.5">
+              <span className="text-[12px] font-medium text-[#71717A]">By category</span>
+              <div className="flex flex-col gap-2.5">
+                {topForecastCategories.map(cat => (
+                  <div key={cat.category} className="flex flex-col gap-1">
+                    <div className="flex justify-between items-center text-[13px] text-[#0B0B0C]">
+                      <span>{cat.category}</span>
+                      <span className="tabular-nums">{fmtEur(cat.forecastMonthly)}/mo</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[#F0F0ED] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#0B0B0C]"
+                        style={{ width: `${Math.max(0, Math.min(100, cat.sharePct))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-col gap-3">
