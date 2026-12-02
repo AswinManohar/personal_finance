@@ -114,6 +114,21 @@ def _load_finances_blob(supabase, user_id: str) -> dict:
 
 
 def _load_income(supabase, user_id: str, blob: dict) -> dict:
+    blob_income = blob.get("income") if isinstance(blob, dict) and isinstance(blob.get("income"), dict) else {}
+    raw_entries = blob_income.get("entries")
+    entries = (
+        [
+            e
+            for e in raw_entries
+            if isinstance(e, dict)
+            and num(e.get("amount")) > 0
+            and isinstance(e.get("date"), str)
+            and e.get("date").strip()
+        ]
+        if isinstance(raw_entries, list)
+        else []
+    )
+
     rows = []
     try:
         response = (
@@ -131,13 +146,18 @@ def _load_income(supabase, user_id: str, blob: dict) -> dict:
         s_me = num(rows[0].get("salary_me"))
         s_partner = num(rows[0].get("salary_partner"))
         if s_me > 0 or s_partner > 0:
-            return {"salaryMe": float(s_me), "salaryPartner": float(s_partner)}
+            result: dict = {"salaryMe": float(s_me), "salaryPartner": float(s_partner)}
+            if entries:
+                result["entries"] = entries
+            return result
 
-    blob_income = blob.get("income") if isinstance(blob.get("income"), dict) else {}
-    return {
+    result = {
         "salaryMe": float(num(blob_income.get("salaryMe"))),
         "salaryPartner": float(num(blob_income.get("salaryPartner"))),
     }
+    if entries:
+        result["entries"] = entries
+    return result
 
 
 def _load_savings_history(supabase, user_id: str) -> list[dict]:

@@ -481,3 +481,37 @@ def test_chat_ask_instructions_exclude_recurring_and_subscriptions_for_overspend
     assert len(captured_instructions) == 1
     assert "overspending" in captured_instructions[0].lower()
     assert "include_recurring=False" in captured_instructions[0]
+
+
+def test_load_income_preserves_entries_even_when_user_income_rows_exist(store):
+    from api.chat.loader import _load_income
+
+    blob = {
+        "income": {
+            "salaryMe": 1000.0,
+            "salaryPartner": 500.0,
+            "entries": [
+                {"id": "inc-1", "date": "2026-03-08", "amount": 450.0, "source": "Refund", "owner": "me"},
+                {"id": "inc-2", "date": "2026-03-14", "amount": 200.0, "source": "Bonus", "owner": "partner"},
+                # Invalid entries should be dropped
+                {"id": "bad-amt", "date": "2026-03-15", "amount": 0, "source": "Zero"},
+                {"id": "neg-amt", "date": "2026-03-15", "amount": -10, "source": "Negative"},
+                {"id": "no-date", "amount": 100.0, "source": "Missing date"},
+                "not-a-dict",
+            ],
+        }
+    }
+    fake = FakeSupabase(store)
+
+    income = _load_income(fake, "user-1", blob)
+    # Salaries come from user_income table (4000 / 2500), while entries come from blob
+    assert income["salaryMe"] == 4000.0
+    assert income["salaryPartner"] == 2500.0
+    assert income["entries"] == [
+        {"id": "inc-1", "date": "2026-03-08", "amount": 450.0, "source": "Refund", "owner": "me"},
+        {"id": "inc-2", "date": "2026-03-14", "amount": 200.0, "source": "Bonus", "owner": "partner"},
+    ]
+
+    # Without entries, shape stays identical (no "entries" key)
+    plain_income = _load_income(fake, "user-1", {})
+    assert plain_income == {"salaryMe": 4000.0, "salaryPartner": 2500.0}

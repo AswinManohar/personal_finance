@@ -421,7 +421,12 @@ def test_get_monthly_budget_matches_cashflow_this_month_math():
     budget = get_monthly_budget(data)  # defaults to 2026-03
     assert budget["month"] == "2026-03"
     assert budget["window"] == {"from": "2026-03-01", "to": "2026-03-31"}
-    assert budget["income"] == {"salary_me": 4200.0, "salary_partner": 2800.0, "total": 7000.0}
+    assert budget["income"] == {
+        "salary_me": 4200.0,
+        "salary_partner": 2800.0,
+        "extra_incoming": 0.0,
+        "total": 7000.0,
+    }
     # March one-offs: me=85.10, partner=44.20+29.90=74.10, total=159.20
     assert budget["one_off_spend"] == {"total": 159.20, "me": 85.10, "partner": 74.10}
     # Recurring bills monthly: Rent (1400) + Cleaner (60 * 52/12 = 260) = 1660.00
@@ -434,6 +439,7 @@ def test_get_monthly_budget_matches_cashflow_this_month_math():
     assert budget["total_monthly_spend"] == 1847.19
     # Net surplus: 7000 - 1847.19 = 5152.81
     assert budget["net_surplus"] == 5152.81
+    assert budget["unspent_savings"] == 5152.81
     # Savings rate: 5152.81 / 7000 * 100 = 73.61%
     assert budget["savings_rate_pct"] == 73.61
     # Emergency fund contribution in March: 500.00 -> left_after_fund = 4652.81
@@ -441,6 +447,106 @@ def test_get_monthly_budget_matches_cashflow_this_month_math():
     assert budget["left_after_fund"] == 4652.81
     assert budget["over_after_fund"] == 0.0
     assert any("1 pending Gmail capture is" in n for n in budget["notes"])
+
+
+def test_get_monthly_budget_includes_extra_incoming_entries_in_target_month():
+    data = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        income={
+            "salaryMe": 3000.0,
+            "salaryPartner": 2000.0,
+            "entries": [
+                # Included (March 2026)
+                {"id": "inc-1", "date": "2026-03-05", "amount": 750.50, "source": "Tax refund", "owner": "me"},
+                {"id": "inc-2", "date": "2026-03-18", "amount": 249.50, "source": "Freelance", "owner": "partner"},
+                # Ignored: other months or non-positive
+                {"id": "inc-feb", "date": "2026-02-28", "amount": 1000.0, "source": "Bonus", "owner": "me"},
+                {"id": "inc-apr", "date": "2026-04-01", "amount": 500.0, "source": "Dividend", "owner": "me"},
+                {"id": "inc-zero", "date": "2026-03-10", "amount": 0, "source": "Zero"},
+                {"id": "inc-neg", "date": "2026-03-11", "amount": -50.0, "source": "Negative"},
+            ],
+        },
+        expenses=[
+            {
+                "id": "e1",
+                "name": "Rent",
+                "amount": 1500.0,
+                "category": "Housing",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "isSubscription": False,
+                "isEssential": True,
+                "date": "2026-01-01",
+                "owner": "me",
+            },
+            {
+                "id": "e2",
+                "name": "Groceries",
+                "amount": 300.0,
+                "category": "Food",
+                "isRecurring": False,
+                "date": "2026-03-12",
+                "owner": "me",
+            },
+        ],
+    )
+
+    budget = get_monthly_budget(data)
+    assert budget["income"] == {
+        "salary_me": 3000.0,
+        "salary_partner": 2000.0,
+        "extra_incoming": 1000.0,
+        "total": 6000.0,
+    }
+    assert budget["total_monthly_spend"] == 1800.0
+    assert budget["net_surplus"] == 4200.0
+    assert budget["unspent_savings"] == 4200.0
+    assert budget["savings_rate_pct"] == 70.0
+
+    # Querying February picks up only the February entry
+    feb_budget = get_monthly_budget(data, year=2026, month=2)
+    assert feb_budget["income"]["extra_incoming"] == 1000.0
+    assert feb_budget["income"]["total"] == 6000.0
+    assert feb_budget["total_monthly_spend"] == 1500.0
+    assert feb_budget["unspent_savings"] == 4500.0
+    assert feb_budget["savings_rate_pct"] == 75.0
+
+
+def test_get_monthly_budget_unspent_savings_floors_at_zero_when_overspent():
+    data = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        income={"salaryMe": 2000.0, "salaryPartner": 0.0},
+        expenses=[
+            {
+                "id": "e1",
+                "name": "Rent",
+                "amount": 1800.0,
+                "category": "Housing",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "isSubscription": False,
+                "isEssential": True,
+                "date": "2026-01-01",
+                "owner": "me",
+            },
+            {
+                "id": "e2",
+                "name": "Car Repair",
+                "amount": 700.0,
+                "category": "Transport",
+                "isRecurring": False,
+                "date": "2026-03-10",
+                "owner": "me",
+            },
+        ],
+    )
+
+    budget = get_monthly_budget(data)
+    assert budget["income"]["total"] == 2000.0
+    assert budget["total_monthly_spend"] == 2500.0
+    assert budget["net_surplus"] == -500.0
+    assert budget["unspent_savings"] == 0.0
+    assert budget["savings_rate_pct"] == -25.0
 
 
 # --- 5. get_recurring_and_subscriptions ---------------------------------------
@@ -591,6 +697,20 @@ def test_financial_overview_remaining_loan_fallback_and_zero_essentials():
     assert ov["net_worth"] == 3800.0
     assert ov["emergency_fund"]["runway_months"] is None
     assert any("remainingLoan" in n for n in ov["notes"])
+
+
+def test_get_financial_overview_exposes_current_month_unspent_savings():
+    data = _sample_data()
+    data.income["entries"] = [
+        {"id": "inc-1", "date": "2026-03-10", "amount": 500.0, "source": "Bank credit", "owner": "me"},
+        {"id": "inc-prev", "date": "2026-02-10", "amount": 900.0, "source": "Last month", "owner": "me"},
+    ]
+    ov = get_financial_overview(data)
+    # Total income for March = 7000 + 500 = 7500; March spend = 1847.19
+    # Unspent savings = 7500 - 1847.19 = 5652.81; savings rate = 5652.81 / 7500 * 100 = 75.37%
+    assert ov["income"]["extra_incoming_this_month"] == 500.0
+    assert ov["current_month_unspent_savings"] == 5652.81
+    assert ov["current_month_savings_rate_pct"] == 75.37
 
 
 # --- 7. forecast_expenses -----------------------------------------------------

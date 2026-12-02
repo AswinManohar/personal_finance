@@ -717,6 +717,33 @@ def compare_owners(
     }
 
 
+def _extra_incoming_in_window(
+    income: dict, lo_s: str, hi_s: str
+) -> tuple[Decimal, Decimal, Decimal]:
+    me = Decimal(0)
+    partner = Decimal(0)
+    raw_entries = income.get("entries") if isinstance(income, dict) else None
+    if not isinstance(raw_entries, list):
+        return Decimal(0), Decimal(0), Decimal(0)
+    for entry in raw_entries:
+        if not isinstance(entry, dict):
+            continue
+        d = entry.get("date")
+        if not isinstance(d, str):
+            continue
+        d_s = d.strip()[:10]
+        if not d_s or not (lo_s <= d_s <= hi_s):
+            continue
+        amt = num(entry.get("amount"))
+        if amt <= 0:
+            continue
+        if entry.get("owner") == "partner":
+            partner += amt
+        else:
+            me += amt
+    return me + partner, me, partner
+
+
 def get_monthly_budget(
     data: HouseholdFinanceData,
     *,
@@ -735,7 +762,8 @@ def get_monthly_budget(
 
     salary_me = num(data.income.get("salaryMe"))
     salary_partner = num(data.income.get("salaryPartner"))
-    income_total = salary_me + salary_partner
+    extra_total, _extra_me, _extra_partner = _extra_incoming_in_window(data.income, lo_s, hi_s)
+    income_total = salary_me + salary_partner + extra_total
 
     one_off_me = Decimal(0)
     one_off_partner = Decimal(0)
@@ -765,6 +793,7 @@ def get_monthly_budget(
     essential_monthly = monthly_essentials(data.expenses)
     total_monthly_spend = one_off_total + recurring_bills_monthly + subscriptions_monthly
     net_surplus = income_total - total_monthly_spend
+    unspent_savings = max(Decimal(0), net_surplus)
     savings_rate_pct = q2((net_surplus / income_total) * Decimal(100)) if income_total > 0 else None
 
     ef = data.finances_blob.get("emergencyFund") if isinstance(data.finances_blob, dict) else None
@@ -787,6 +816,7 @@ def get_monthly_budget(
         "income": {
             "salary_me": q2(salary_me),
             "salary_partner": q2(salary_partner),
+            "extra_incoming": q2(extra_total),
             "total": q2(income_total),
         },
         "one_off_spend": {
@@ -802,6 +832,7 @@ def get_monthly_budget(
         "left_after_fund": q2(max(Decimal(0), remainder_after_fund)),
         "over_after_fund": q2(max(Decimal(0), -remainder_after_fund)),
         "net_surplus": q2(net_surplus),
+        "unspent_savings": q2(unspent_savings),
         "savings_rate_pct": savings_rate_pct,
         "notes": notes,
     }
@@ -1030,11 +1061,14 @@ def get_financial_overview(data: HouseholdFinanceData) -> dict:
     if pending:
         notes.append(pending)
 
+    cur_budget = get_monthly_budget(data)
+
     return {
         "as_of": data.as_of.isoformat(),
         "income": {
             "salary_me": q2(salary_me),
             "salary_partner": q2(salary_partner),
+            "extra_incoming_this_month": cur_budget["income"]["extra_incoming"],
             "total": q2(income_total),
         },
         "assets": {
@@ -1066,6 +1100,8 @@ def get_financial_overview(data: HouseholdFinanceData) -> dict:
         },
         "savings_goal": savings_goal_out,
         "fire": fire,
+        "current_month_unspent_savings": cur_budget["unspent_savings"],
+        "current_month_savings_rate_pct": cur_budget["savings_rate_pct"],
         "recent_savings_history": recent_history,
         "notes": notes,
     }
