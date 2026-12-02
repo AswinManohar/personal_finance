@@ -60,19 +60,31 @@ finance_chat_agent = Agent(
 )
 
 
+@finance_chat_agent.instructions
+def _date_context(ctx: RunContext[ChatDeps]) -> str:
+    return (
+        f"Today's date (Europe/Berlin) is {ctx.deps.data.as_of.isoformat()}. "
+        "For relative date windows like 'last 7 days', 'last 90 days', or 'last 180 days', "
+        "pass last_days=<N>. For calendar ranges like 'last month' or 'in October', "
+        "compute explicit YYYY-MM-DD start_date and end_date relative to today's date."
+    )
+
+
 @finance_chat_agent.tool
 def query_spending(
     ctx: RunContext[ChatDeps],
     owner: Literal["all", "me", "partner"] = "all",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    last_days: Optional[int] = None,
     category: Optional[str] = None,
     group_by: Literal["category", "month", "owner", "vendor"] = "category",
     include_recurring: bool = True,
 ) -> dict:
     """Compute exact spending totals and breakdowns over an inclusive YYYY-MM-DD date window.
 
-    Defaults to the last 30 days ending today when start_date and end_date are omitted.
+    Pass last_days (positive integer) for relative windows ending today (or end_date).
+    Defaults to the last 30 days ending today when start_date, end_date, and last_days are omitted.
     """
     ctx.deps.tools_used.append("query_spending")
     try:
@@ -81,6 +93,7 @@ def query_spending(
             owner=owner,
             start_date=start_date,
             end_date=end_date,
+            last_days=last_days,
             category=category,
             group_by=group_by,
             include_recurring=include_recurring,
@@ -96,12 +109,13 @@ def search_expenses(
     owner: Literal["all", "me", "partner"] = "all",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    last_days: Optional[int] = None,
     category: Optional[str] = None,
     min_amount: Optional[float] = None,
     max_amount: Optional[float] = None,
     limit: int = 25,
 ) -> dict:
-    """Search expenses by name, vendor, or category with optional owner, date, and amount filters."""
+    """Search expenses by name, vendor, or category with optional owner, date (start_date/end_date or last_days), and amount filters."""
     ctx.deps.tools_used.append("search_expenses")
     try:
         return _analytics.search_expenses(
@@ -110,6 +124,7 @@ def search_expenses(
             owner=owner,
             start_date=start_date,
             end_date=end_date,
+            last_days=last_days,
             category=category,
             min_amount=min_amount,
             max_amount=max_amount,
@@ -124,16 +139,22 @@ def compare_owners(
     ctx: RunContext[ChatDeps],
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    last_days: Optional[int] = None,
     category: Optional[str] = None,
     include_recurring: bool = True,
 ) -> dict:
-    """Compare spending side by side between 'me', 'partner', and combined household totals."""
+    """Compare spending side by side between 'me', 'partner', and combined household totals.
+
+    Pass last_days (positive integer) for relative windows ending today (or end_date), or explicit start_date/end_date.
+    Defaults to the last 30 days ending today when omitted.
+    """
     ctx.deps.tools_used.append("compare_owners")
     try:
         return _analytics.compare_owners(
             ctx.deps.data,
             start_date=start_date,
             end_date=end_date,
+            last_days=last_days,
             category=category,
             include_recurring=include_recurring,
         )

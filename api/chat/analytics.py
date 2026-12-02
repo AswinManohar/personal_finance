@@ -300,25 +300,38 @@ def _pending_note(data: HouseholdFinanceData) -> Optional[str]:
     return None
 
 
+def _validate_last_days(last_days: Optional[int]) -> Optional[int]:
+    if last_days is None:
+        return None
+    if isinstance(last_days, bool) or not isinstance(last_days, int) or last_days < 1:
+        raise ValueError("last_days must be a positive integer")
+    return last_days
+
+
 def _resolve_default_window(
     as_of: date,
     start_date: Optional[Union[str, date]],
     end_date: Optional[Union[str, date]],
+    last_days: Optional[int] = None,
 ) -> tuple[date, date, list[str]]:
+    days_opt = _validate_last_days(last_days)
     notes: list[str] = []
     if start_date is None and end_date is None:
         hi = as_of
-        lo = hi - timedelta(days=29)
-        notes.append(f"No date range specified; defaulted to the last 30 days ({lo.isoformat()} to {hi.isoformat()}).")
-    elif start_date is not None and end_date is None:
-        lo = _parse_date(start_date)
-        hi = as_of
+        if days_opt is not None:
+            lo = hi - timedelta(days=days_opt - 1)
+        else:
+            lo = hi - timedelta(days=29)
+            notes.append(f"No date range specified; defaulted to the last 30 days ({lo.isoformat()} to {hi.isoformat()}).")
     elif start_date is None and end_date is not None:
         hi = _parse_date(end_date)
-        lo = hi - timedelta(days=29)
+        days = days_opt if days_opt is not None else 30
+        lo = hi - timedelta(days=days - 1)
     else:
         lo = _parse_date(start_date)
-        hi = _parse_date(end_date)
+        hi = _parse_date(end_date) if end_date is not None else as_of
+        if days_opt is not None:
+            notes.append("Explicit start_date was provided; ignored last_days.")
 
     if lo > hi:
         lo, hi = hi, lo
@@ -393,6 +406,7 @@ def query_spending(
     owner: str = "all",
     start_date: Optional[Union[str, date]] = None,
     end_date: Optional[Union[str, date]] = None,
+    last_days: Optional[int] = None,
     category: Optional[str] = None,
     group_by: str = "category",
     include_recurring: bool = True,
@@ -402,7 +416,7 @@ def query_spending(
     if group_norm not in VALID_GROUP_BY:
         raise ValueError(f"Invalid group_by {group_by!r}; expected one of {VALID_GROUP_BY}")
 
-    lo, hi, notes = _resolve_default_window(data.as_of, start_date, end_date)
+    lo, hi, notes = _resolve_default_window(data.as_of, start_date, end_date, last_days=last_days)
     entries, one_off_total, recurring_total = _collect_window_entries(
         data.expenses,
         lo,
@@ -497,21 +511,36 @@ def search_expenses(
     owner: str = "all",
     start_date: Optional[Union[str, date]] = None,
     end_date: Optional[Union[str, date]] = None,
+    last_days: Optional[int] = None,
     category: Optional[str] = None,
     min_amount: Optional[float] = None,
     max_amount: Optional[float] = None,
     limit: int = 25,
 ) -> dict:
     owner_norm = _normalize_owner_filter(owner)
+    days_opt = _validate_last_days(last_days)
     clamped_limit = max(1, min(int(limit), 100))
     notes: list[str] = []
 
     lo_s: Optional[str] = None
     hi_s: Optional[str] = None
     window: Optional[dict] = None
-    if start_date is not None or end_date is not None:
+    if start_date is None and end_date is None:
+        if days_opt is not None:
+            hi = data.as_of
+            lo = hi - timedelta(days=days_opt - 1)
+            lo_s, hi_s = lo.isoformat(), hi.isoformat()
+            window = {"from": lo_s, "to": hi_s}
+    elif start_date is None and end_date is not None and days_opt is not None:
+        hi = _parse_date(end_date)
+        lo = hi - timedelta(days=days_opt - 1)
+        lo_s, hi_s = lo.isoformat(), hi.isoformat()
+        window = {"from": lo_s, "to": hi_s}
+    else:
         lo = _parse_date(start_date) if start_date is not None else date(1900, 1, 1)
         hi = _parse_date(end_date) if end_date is not None else data.as_of
+        if start_date is not None and days_opt is not None:
+            notes.append("Explicit start_date was provided; ignored last_days.")
         if lo > hi:
             lo, hi = hi, lo
             notes.append("start_date was after end_date; dates were swapped.")
@@ -597,10 +626,11 @@ def compare_owners(
     *,
     start_date: Optional[Union[str, date]] = None,
     end_date: Optional[Union[str, date]] = None,
+    last_days: Optional[int] = None,
     category: Optional[str] = None,
     include_recurring: bool = True,
 ) -> dict:
-    lo, hi, notes = _resolve_default_window(data.as_of, start_date, end_date)
+    lo, hi, notes = _resolve_default_window(data.as_of, start_date, end_date, last_days=last_days)
     entries, _, _ = _collect_window_entries(
         data.expenses,
         lo,
