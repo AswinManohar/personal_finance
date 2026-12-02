@@ -604,7 +604,7 @@ export const Expenses: React.FC<ExpensesProps> = ({
       <button
         type="button"
         onClick={openSheet}
-        className="fixed right-5 bottom-[88px] md:bottom-8 z-30 h-11 border-0 rounded-full bg-[#0B0B0C] text-[#FAFAF9] pl-3.5 pr-[18px] flex items-center gap-1.5 text-[14px] font-medium whitespace-nowrap cursor-pointer shadow-[0_4px_16px_rgba(0,0,0,0.12)] hover:bg-[#27272A] transition-colors"
+        className="fixed right-5 bottom-[calc(84px+var(--safe-bottom))] z-30 h-11 border-0 rounded-full bg-[#0B0B0C] text-[#FAFAF9] pl-3.5 pr-[18px] flex items-center gap-1.5 text-[14px] font-medium whitespace-nowrap cursor-pointer shadow-[0_4px_16px_rgba(0,0,0,0.12)] hover:bg-[#27272A] transition-colors"
       >
         <Plus size={18} aria-hidden="true" />
         Log expense
