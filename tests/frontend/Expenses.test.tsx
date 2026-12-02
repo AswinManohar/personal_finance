@@ -487,3 +487,87 @@ describe('Undo', () => {
     expect(screen.queryByText('Groceries')).not.toBeInTheDocument();
   });
 });
+
+describe('Monthly incoming cash and per-person salaries', () => {
+  it('lets the user add and alter both salaries and starts the month with combined incoming cash', async () => {
+    const user = userEvent.setup();
+    const onSync = vi.fn().mockResolvedValue(undefined);
+    const now = new Date();
+    const prevMonthDate = localYmd(new Date(now.getFullYear(), now.getMonth() - 1, 15));
+
+    render(
+      <Harness
+        initial={[
+          {
+            id: 'old-month-oneoff',
+            name: 'Last month jacket',
+            amount: 999,
+            category: ExpenseCategory.OTHER,
+            isRecurring: false,
+            date: prevMonthDate,
+            owner: 'me',
+          },
+          {
+            id: 'rent',
+            name: 'Rent',
+            amount: 1000,
+            category: ExpenseCategory.HOUSING,
+            isRecurring: true,
+            recurringFrequency: 'monthly',
+            date: prevMonthDate,
+            owner: 'me',
+          },
+          {
+            id: 'this-month-food',
+            name: 'Fresh market',
+            amount: 200,
+            category: ExpenseCategory.FOOD,
+            isRecurring: false,
+            date: localYmd(now),
+            owner: 'partner',
+          },
+        ]}
+        onSync={onSync}
+      />,
+    );
+
+    const card = screen.getByTestId('monthly-cashflow-card');
+    await user.click(within(card).getByRole('button', { name: 'Set salaries' }));
+
+    await user.type(within(card).getByLabelText(/my salary/i), '4000');
+    await user.type(within(card).getByLabelText(/partner's salary/i), '2500');
+    await user.click(within(card).getByRole('button', { name: 'Save salaries' }));
+
+    expect(onSync).toHaveBeenCalledWith({
+      income: { salaryMe: 4000, salaryPartner: 2500 },
+    });
+
+    // Starts the month with €6,500.00 incoming cash; ignores last month's €999 one-off,
+    // deducts €1,000 recurring + €200 this-month one-off = €5,300.00 remaining.
+    expect(screen.getByTestId('month-incoming-cash').textContent).toBe('€6,500.00');
+    expect(screen.getByTestId('month-remaining-cash').textContent).toBe('€5,300.00');
+
+    // Owner filter scopes incoming cash to each person's salary
+    const ownerGroup = screen.getByRole('group', { name: 'Filter by owner' });
+    await user.click(within(ownerGroup).getByRole('button', { name: 'Partner' }));
+    expect(screen.getByTestId('month-incoming-cash').textContent).toBe('€2,500.00');
+    expect(screen.getByTestId('month-remaining-cash').textContent).toBe('€2,300.00');
+
+    await user.click(within(ownerGroup).getByRole('button', { name: 'Me' }));
+    expect(screen.getByTestId('month-incoming-cash').textContent).toBe('€4,000.00');
+    expect(screen.getByTestId('month-remaining-cash').textContent).toBe('€3,000.00');
+
+    // Editing salaries later updates existing values
+    await user.click(within(card).getByRole('button', { name: 'Edit salaries' }));
+    const meInput = within(card).getByLabelText(/my salary/i);
+    await user.clear(meInput);
+    await user.type(meInput, '4500');
+    await user.click(within(card).getByRole('button', { name: 'Save salaries' }));
+
+    expect(onSync).toHaveBeenLastCalledWith({
+      income: { salaryMe: 4500, salaryPartner: 2500 },
+    });
+    expect(screen.getByTestId('month-incoming-cash').textContent).toBe('€4,500.00');
+    expect(screen.getByTestId('month-remaining-cash').textContent).toBe('€3,500.00');
+  });
+});

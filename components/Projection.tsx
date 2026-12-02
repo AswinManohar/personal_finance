@@ -133,7 +133,8 @@ export const Projection: React.FC<ProjectionProps> = ({
   const [forecastMonths, setForecastMonths] = useState<3 | 6 | 12>(3);
   const [rate, setRate] = useState<number>(2.5);
   const [cashDraft, setCashDraft] = useState<string | null>(null);
-  const [incomeDraft, setIncomeDraft] = useState<string | null>(null);
+  const [salaryMeDraft, setSalaryMeDraft] = useState<string | null>(null);
+  const [salaryPartnerDraft, setSalaryPartnerDraft] = useState<string | null>(null);
   const [spendDraft, setSpendDraft] = useState<string | null>(null);
 
   const autoSpend = useMemo(() => computeAutoMonthlySpend(expenses), [expenses]);
@@ -142,7 +143,8 @@ export const Projection: React.FC<ProjectionProps> = ({
     [expenses, forecastMonths],
   );
   const propCash = num(netWorthData.accumulatedSavings);
-  const propIncome = num(income.salaryMe) + num(income.salaryPartner);
+  const propSalaryMe = num(income.salaryMe);
+  const propSalaryPartner = num(income.salaryPartner);
 
   const cashToday = cashDraft === null
     ? propCash
@@ -150,11 +152,19 @@ export const Projection: React.FC<ProjectionProps> = ({
       ? 0
       : Math.max(0, num(parseFloat(cashDraft)));
 
-  const monthlyIncome = incomeDraft === null
-    ? propIncome
-    : incomeDraft.trim() === ''
+  const salaryMeVal = salaryMeDraft === null
+    ? propSalaryMe
+    : salaryMeDraft.trim() === ''
       ? 0
-      : Math.max(0, num(parseFloat(incomeDraft)));
+      : Math.max(0, num(parseFloat(salaryMeDraft)));
+
+  const salaryPartnerVal = salaryPartnerDraft === null
+    ? propSalaryPartner
+    : salaryPartnerDraft.trim() === ''
+      ? 0
+      : Math.max(0, num(parseFloat(salaryPartnerDraft)));
+
+  const monthlyIncome = salaryMeVal + salaryPartnerVal;
 
   const hasCustomSpend = spendDraft !== null && spendDraft.trim() !== '';
   const monthlySpending = hasCustomSpend
@@ -232,26 +242,26 @@ export const Projection: React.FC<ProjectionProps> = ({
     if (onSync) void onSync({ netWorthData: nextState });
   };
 
-  const buildNextIncome = (total: number): IncomeState => {
-    const partner = num(income.salaryPartner);
-    if (partner <= 0) return { salaryMe: total, salaryPartner: 0 };
-    if (total >= partner) return { salaryMe: total - partner, salaryPartner: partner };
-    return { salaryMe: 0, salaryPartner: total };
-  };
-
-  const handleIncomeChange = (raw: string) => {
-    setIncomeDraft(raw);
+  const handleSalaryChange = (which: 'salaryMe' | 'salaryPartner', raw: string) => {
+    if (which === 'salaryMe') setSalaryMeDraft(raw);
+    else setSalaryPartnerDraft(raw);
     const parsed = raw.trim() === '' ? 0 : parseFloat(raw);
     if (!Number.isFinite(parsed) || parsed < 0) return;
-    setIncome(buildNextIncome(parsed));
+    setIncome(prev => ({ ...prev, [which]: parsed }));
   };
 
-  const handleIncomeBlur = () => {
-    if (incomeDraft === null) return;
-    const parsed = incomeDraft.trim() === '' ? 0 : parseFloat(incomeDraft);
-    const nextTotal = Number.isFinite(parsed) && parsed >= 0 ? parsed : propIncome;
-    setIncomeDraft(null);
-    const nextIncome = buildNextIncome(nextTotal);
+  const handleSalaryBlur = (which: 'salaryMe' | 'salaryPartner') => {
+    const draft = which === 'salaryMe' ? salaryMeDraft : salaryPartnerDraft;
+    if (draft === null) return;
+    const fallback = which === 'salaryMe' ? propSalaryMe : propSalaryPartner;
+    const parsed = draft.trim() === '' ? 0 : parseFloat(draft);
+    const nextVal = Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+    if (which === 'salaryMe') setSalaryMeDraft(null);
+    else setSalaryPartnerDraft(null);
+    const nextIncome: IncomeState = {
+      salaryMe: which === 'salaryMe' ? nextVal : propSalaryMe,
+      salaryPartner: which === 'salaryPartner' ? nextVal : propSalaryPartner,
+    };
     setIncome(nextIncome);
     if (onSync) void onSync({ income: nextIncome });
   };
@@ -561,21 +571,51 @@ export const Projection: React.FC<ProjectionProps> = ({
           </label>
 
           <label
-            htmlFor="proj-income"
+            htmlFor="proj-salary-me"
             className="flex justify-between items-center py-2.5 border-b border-[#F0F0ED]"
           >
-            <span className="text-[14px] text-[#0B0B0C]">Monthly income</span>
+            <span className="text-[14px] text-[#0B0B0C]">My salary</span>
             <input
-              id="proj-income"
+              id="proj-salary-me"
               type="number"
               min="0"
               step="any"
-              value={incomeDraft ?? String(Math.round(propIncome))}
-              onChange={e => handleIncomeChange(e.target.value)}
-              onBlur={handleIncomeBlur}
+              value={salaryMeDraft ?? String(Math.round(propSalaryMe))}
+              onChange={e => handleSalaryChange('salaryMe', e.target.value)}
+              onBlur={() => handleSalaryBlur('salaryMe')}
               className="w-[110px] h-8 border-0 bg-[#F5F5F3] rounded-[8px] px-2.5 text-right text-[14px] tabular-nums text-[#0B0B0C] outline-none focus:ring-1 focus:ring-[#0B0B0C]"
             />
           </label>
+
+          <label
+            htmlFor="proj-salary-partner"
+            className="flex justify-between items-center py-2.5 border-b border-[#F0F0ED]"
+          >
+            <span className="text-[14px] text-[#0B0B0C]">Partner&apos;s salary</span>
+            <input
+              id="proj-salary-partner"
+              type="number"
+              min="0"
+              step="any"
+              value={salaryPartnerDraft ?? String(Math.round(propSalaryPartner))}
+              onChange={e => handleSalaryChange('salaryPartner', e.target.value)}
+              onBlur={() => handleSalaryBlur('salaryPartner')}
+              className="w-[110px] h-8 border-0 bg-[#F5F5F3] rounded-[8px] px-2.5 text-right text-[14px] tabular-nums text-[#0B0B0C] outline-none focus:ring-1 focus:ring-[#0B0B0C]"
+            />
+          </label>
+
+          <div className="flex justify-between items-center py-2.5 border-b border-[#F0F0ED]">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[14px] text-[#0B0B0C]">Monthly incoming cash</span>
+              <span className="text-[12px] text-[#A1A1AA]">Starts each month</span>
+            </div>
+            <span
+              data-testid="proj-incoming-cash"
+              className="text-[14px] font-medium tabular-nums text-[#0B0B0C] pr-2.5"
+            >
+              {fmtEur(monthlyIncome)}
+            </span>
+          </div>
 
           <label
             htmlFor="proj-spend"

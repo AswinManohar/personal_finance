@@ -214,7 +214,7 @@ describe('Projection screen', () => {
     expect(screen.getByTestId('projection-hero').textContent).toBe(initialHero);
   });
 
-  it('persists cash and monthly income changes via setters and onSync on blur', () => {
+  it('persists cash and per-person salary changes via setters and onSync on blur', () => {
     const setNetWorthData = vi.fn();
     const setIncome = vi.fn();
     const onSync = vi.fn().mockResolvedValue(undefined);
@@ -231,6 +231,8 @@ describe('Projection screen', () => {
       />,
     );
 
+    expect(screen.getByTestId('proj-incoming-cash').textContent).toBe('€5,000');
+
     const cashInput = screen.getByLabelText(/cash today/i);
     fireEvent.change(cashInput, { target: { value: '15000' } });
     fireEvent.blur(cashInput);
@@ -240,13 +242,22 @@ describe('Projection screen', () => {
       netWorthData: expect.objectContaining({ accumulatedSavings: 15000 }),
     });
 
-    const incomeInput = screen.getByLabelText(/monthly income/i);
-    fireEvent.change(incomeInput, { target: { value: '6000' } });
-    fireEvent.blur(incomeInput);
+    const mySalaryInput = screen.getByLabelText(/my salary/i);
+    fireEvent.change(mySalaryInput, { target: { value: '4500' } });
+    fireEvent.blur(mySalaryInput);
 
-    expect(setIncome).toHaveBeenCalledWith({ salaryMe: 5000, salaryPartner: 1000 });
+    expect(setIncome).toHaveBeenCalledWith({ salaryMe: 4500, salaryPartner: 1000 });
     expect(onSync).toHaveBeenCalledWith({
-      income: { salaryMe: 5000, salaryPartner: 1000 },
+      income: { salaryMe: 4500, salaryPartner: 1000 },
+    });
+
+    const partnerSalaryInput = screen.getByLabelText(/partner's salary/i);
+    fireEvent.change(partnerSalaryInput, { target: { value: '2500' } });
+    fireEvent.blur(partnerSalaryInput);
+
+    expect(setIncome).toHaveBeenCalledWith({ salaryMe: 4000, salaryPartner: 2500 });
+    expect(onSync).toHaveBeenCalledWith({
+      income: { salaryMe: 4000, salaryPartner: 2500 },
     });
   });
 

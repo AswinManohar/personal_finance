@@ -10,8 +10,8 @@ import {
 } from '../types';
 import { ChipGroup, FormError, Pill, Select } from './ui';
 import { newId } from '../utils/id';
-import { localYmd, todayYmd } from '../utils/expenseDate';
-import { monthlyAmount } from '../utils/finance';
+import { inRange, localYmd, monthBounds, todayYmd } from '../utils/expenseDate';
+import { monthlyAmount, num } from '../utils/finance';
 import {
   categoryTotals,
   monthlyTotal,
@@ -155,6 +155,8 @@ const SwitchRow: React.FC<{
 export const Expenses: React.FC<ExpensesProps> = ({
   expenses,
   setExpenses,
+  income,
+  setIncome,
   onSync,
   onExpenseDeleted,
   onExpenseRestored,
@@ -162,6 +164,9 @@ export const Expenses: React.FC<ExpensesProps> = ({
   onCaptureFocusHandled,
 }) => {
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [editingSalaries, setEditingSalaries] = useState(false);
+  const [salaryMeDraft, setSalaryMeDraft] = useState('');
+  const [salaryPartnerDraft, setSalaryPartnerDraft] = useState('');
   const [newName, setNewName] = useState('');
   const [newAmount, setNewAmount] = useState('');
   const [newCategory, setNewCategory] = useState<ExpenseCategory>(ExpenseCategory.FOOD);
@@ -349,6 +354,59 @@ export const Expenses: React.FC<ExpensesProps> = ({
     [subscriptionsList],
   );
 
+  const salaryMe = num(income?.salaryMe);
+  const salaryPartner = num(income?.salaryPartner);
+  const totalHouseholdSalary = salaryMe + salaryPartner;
+  const scopedIncomingCash =
+    ownerFilter === 'me'
+      ? salaryMe
+      : ownerFilter === 'partner'
+        ? salaryPartner
+        : totalHouseholdSalary;
+
+  const currentMonthOneOffTotal = useMemo(() => {
+    const { lo, hi } = monthBounds(today);
+    return oneOff
+      .filter(e => inRange(e.date, lo, hi))
+      .reduce((sum, e) => sum + num(e.amount), 0);
+  }, [oneOff, today]);
+
+  const currentMonthRecurringTotal = recurringMonthlyTotal + subscriptionsMonthlyTotal;
+  const currentMonthSpentTotal = currentMonthOneOffTotal + currentMonthRecurringTotal;
+  const currentMonthRemaining = scopedIncomingCash - currentMonthSpentTotal;
+  const currentMonthPct =
+    scopedIncomingCash > 0
+      ? Math.min(100, Math.max(0, (currentMonthSpentTotal / scopedIncomingCash) * 100))
+      : 0;
+  const currentMonthName = today.toLocaleDateString('en-US', { month: 'long' });
+  const currentMonthShort = today.toLocaleDateString('en-US', { month: 'short' });
+
+  const openSalaryEditor = () => {
+    setSalaryMeDraft(salaryMe > 0 ? String(salaryMe) : '');
+    setSalaryPartnerDraft(salaryPartner > 0 ? String(salaryPartner) : '');
+    setEditingSalaries(true);
+  };
+
+  const handleSaveSalaries = async () => {
+    const parsedMe = parseFloat(salaryMeDraft.replace(',', '.'));
+    const parsedPartner = parseFloat(salaryPartnerDraft.replace(',', '.'));
+    const nextIncome: IncomeState = {
+      salaryMe: Number.isFinite(parsedMe) && parsedMe >= 0 ? parsedMe : 0,
+      salaryPartner: Number.isFinite(parsedPartner) && parsedPartner >= 0 ? parsedPartner : 0,
+    };
+    setIncome(nextIncome);
+    setEditingSalaries(false);
+    if (onSync) {
+      await onSync({ income: nextIncome });
+    }
+  };
+
+  const draftSalaryMe = parseFloat(salaryMeDraft.replace(',', '.'));
+  const draftSalaryPartner = parseFloat(salaryPartnerDraft.replace(',', '.'));
+  const draftSalaryTotal =
+    (Number.isFinite(draftSalaryMe) && draftSalaryMe >= 0 ? draftSalaryMe : 0) +
+    (Number.isFinite(draftSalaryPartner) && draftSalaryPartner >= 0 ? draftSalaryPartner : 0);
+
   const formatTxDate = (dateStr: string): string => {
     if (dateStr === todayStr) return 'TODAY';
     if (dateStr === yesterdayStr) return 'YESTERDAY';
@@ -414,6 +472,148 @@ export const Expenses: React.FC<ExpensesProps> = ({
             options={OWNER_FILTER_OPTIONS}
           />
         </div>
+      </div>
+
+      <div
+        data-testid="monthly-cashflow-card"
+        className="bg-white border border-[#EAEAE7] rounded-[14px] p-4 flex flex-col gap-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13px] font-medium text-[#0B0B0C]">
+            This month · {currentMonthName}
+          </span>
+          {editingSalaries ? (
+            <button
+              type="button"
+              onClick={() => setEditingSalaries(false)}
+              className="border-0 bg-transparent p-0 text-[12px] font-medium text-[#71717A] hover:text-[#0B0B0C] cursor-pointer"
+            >
+              Cancel
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={openSalaryEditor}
+              className="border-0 bg-transparent p-0 text-[12px] font-medium text-[#0B0B0C] underline underline-offset-2 cursor-pointer"
+            >
+              {totalHouseholdSalary > 0 ? 'Edit salaries' : 'Set salaries'}
+            </button>
+          )}
+        </div>
+
+        {editingSalaries ? (
+          <div className="flex flex-col gap-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label htmlFor="salary-me" className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#71717A]">
+                  My salary (€/mo)
+                </span>
+                <input
+                  id="salary-me"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  placeholder="0"
+                  value={salaryMeDraft}
+                  onChange={e => setSalaryMeDraft(e.target.value)}
+                  className="h-10 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[14px] bg-[#FAFAF9] text-[#0B0B0C] tabular-nums outline-none focus:border-[#0B0B0C] focus:bg-white focus:ring-0"
+                />
+              </label>
+              <label htmlFor="salary-partner" className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#71717A]">
+                  Partner&apos;s salary (€/mo)
+                </span>
+                <input
+                  id="salary-partner"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  placeholder="0"
+                  value={salaryPartnerDraft}
+                  onChange={e => setSalaryPartnerDraft(e.target.value)}
+                  className="h-10 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[14px] bg-[#FAFAF9] text-[#0B0B0C] tabular-nums outline-none focus:border-[#0B0B0C] focus:bg-white focus:ring-0"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between text-[13px] pt-1 border-t border-[#F0F0ED]">
+              <span className="text-[#71717A]">Monthly incoming cash</span>
+              <span className="font-medium tabular-nums text-[#0B0B0C]">
+                {formatEuro(draftSalaryTotal)}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                void handleSaveSalaries();
+              }}
+              className="h-10 w-full border-0 rounded-[10px] bg-[#0B0B0C] text-[#FAFAF9] text-[13px] font-medium cursor-pointer hover:bg-[#27272A] transition-colors"
+            >
+              Save salaries
+            </button>
+          </div>
+        ) : scopedIncomingCash > 0 ? (
+          <>
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[11px] text-[#71717A]">
+                  {ownerFilter === 'me'
+                    ? 'My incoming cash'
+                    : ownerFilter === 'partner'
+                      ? "Partner's incoming cash"
+                      : 'Incoming cash'}
+                </span>
+                <span
+                  data-testid="month-incoming-cash"
+                  className="text-[20px] font-medium tracking-[-0.02em] tabular-nums text-[#0B0B0C]"
+                >
+                  {formatEuro(scopedIncomingCash)}
+                </span>
+              </div>
+              <div className="flex flex-col items-end gap-0.5">
+                <span className="text-[11px] text-[#71717A]">
+                  {currentMonthRemaining >= 0 ? 'Remaining' : 'Over by'}
+                </span>
+                <span
+                  data-testid="month-remaining-cash"
+                  className={`text-[20px] font-medium tracking-[-0.02em] tabular-nums ${
+                    currentMonthRemaining >= 0 ? 'text-[#1F8A4C]' : 'text-[#DC2626]'
+                  }`}
+                >
+                  {formatEuro(Math.abs(currentMonthRemaining))}
+                </span>
+              </div>
+            </div>
+
+            {ownerFilter === 'all' && (
+              <span className="text-[12px] text-[#71717A] tabular-nums">
+                Me {formatEuro(salaryMe)} · Partner {formatEuro(salaryPartner)}
+              </span>
+            )}
+
+            <div className="h-1.5 w-full rounded-full bg-[#F0F0ED] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  currentMonthRemaining >= 0 ? 'bg-[#0B0B0C]' : 'bg-[#DC2626]'
+                }`}
+                style={{ width: `${currentMonthPct}%` }}
+              />
+            </div>
+
+            <span className="text-[12px] text-[#71717A] tabular-nums">
+              Spent in {currentMonthShort}: {formatEuro(currentMonthSpentTotal)} ({formatEuro(currentMonthRecurringTotal)} recurring · {formatEuro(currentMonthOneOffTotal)} one-off)
+            </span>
+          </>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <p className="m-0 text-[12px] leading-[1.45] text-[#71717A]">
+              Add monthly salaries for you and your partner so each month starts with your combined incoming cash.
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="flex flex-col gap-3">
