@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   Expense,
@@ -610,173 +611,186 @@ export const Expenses: React.FC<ExpensesProps> = ({
         Log expense
       </button>
 
-      {sheetOpen && (
-        <>
-          <div
-            aria-hidden="true"
-            onClick={closeSheet}
-            className="fixed inset-0 bg-[rgba(11,11,12,0.25)] z-40 animate-scrim-in"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Log expense"
-            className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[20px] z-50 bg-[#FAFAF9] rounded-t-[20px] px-5 pt-3 pb-7 app-sheet-safe shadow-[0_-8px_32px_rgba(0,0,0,0.16)] max-h-[90vh] overflow-y-auto app-scroll flex flex-col gap-5 animate-sheet-in"
-          >
-            <div
-              className="w-9 h-1 rounded-[2px] bg-[#E4E4E0] self-center md:hidden"
-              aria-hidden="true"
-            />
-            <div className="flex justify-between items-center">
-              <h2 className="m-0 text-[17px] font-medium tracking-[-0.01em] text-[#0B0B0C]">
-                Log expense
-              </h2>
-              <button
-                type="button"
+      {sheetOpen &&
+        (() => {
+          const logSheet = (
+            <>
+              <div
+                aria-hidden="true"
                 onClick={closeSheet}
-                aria-label="Close"
-                className="border-0 bg-transparent p-1 text-[#71717A] hover:text-[#0B0B0C] cursor-pointer"
+                className="fixed inset-0 bg-[rgba(11,11,12,0.25)] z-40 animate-scrim-in"
+              />
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Log expense"
+                className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[20px] z-50 bg-[#FAFAF9] border-t md:border border-[#EAEAE7] rounded-t-[20px] shadow-[0_-8px_32px_rgba(0,0,0,0.16)] max-h-[90dvh] flex flex-col overflow-hidden animate-sheet-in"
               >
-                <X size={20} aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex items-baseline gap-1 border-b border-[#EAEAE7] pb-3">
-              <span className="text-[32px] font-medium text-[#A1A1AA]">€</span>
-              <input
-                type="number"
-                inputMode="decimal"
-                step="any"
-                aria-label="Amount"
-                placeholder="0.00"
-                value={newAmount}
-                onChange={e => setNewAmount(e.target.value)}
-                className="flex-1 min-w-0 border-0 bg-transparent outline-none p-0 text-[40px] font-medium tracking-[-0.04em] tabular-nums text-[#0B0B0C] placeholder:text-[#A1A1AA] focus:ring-0"
-              />
-            </div>
-
-            <input
-              type="text"
-              aria-label="Description"
-              placeholder="Description"
-              value={newName}
-              onChange={e => setNewName(e.target.value)}
-              className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[15px] bg-white text-[#0B0B0C] placeholder:text-[#A1A1AA] outline-none focus:border-[#0B0B0C] focus:ring-0"
-            />
-
-            <div
-              role="group"
-              aria-label="Category"
-              className="flex flex-wrap gap-2"
-            >
-              {Object.values(ExpenseCategory).map(cat => {
-                const active = newCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setNewCategory(cat)}
-                    className={`rounded-full px-3.5 py-[7px] text-[13px] border cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#0B0B0C] text-[#FAFAF9] border-[#0B0B0C]'
-                        : 'bg-white text-[#0B0B0C] border-[#E4E4E0] hover:border-[#0B0B0C]'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[14px] text-[#0B0B0C]">Paid by</span>
-              <ChipGroup
-                aria-label="Paid by"
-                value={newOwner}
-                onChange={setNewOwner}
-                options={OWNER_OPTIONS}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <input
-                id="expense-date"
-                type="date"
-                aria-label="Date"
-                value={newDate}
-                onChange={e => setNewDate(e.target.value)}
-                className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[13px] bg-white text-[#0B0B0C] tabular-nums outline-none focus:border-[#0B0B0C] focus:ring-0"
-              />
-              <input
-                id="expense-vendor"
-                type="text"
-                aria-label="Vendor"
-                placeholder="Vendor (optional)"
-                value={newVendor}
-                onChange={e => setNewVendor(e.target.value)}
-                className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[13px] bg-white text-[#0B0B0C] placeholder:text-[#A1A1AA] outline-none focus:border-[#0B0B0C] focus:ring-0"
-              />
-            </div>
-
-            <div className="flex flex-col border-t border-[#EAEAE7]">
-              <SwitchRow
-                label="Recurring monthly"
-                checked={newIsRecurring}
-                onToggle={handleToggleRecurring}
-              />
-
-              {newIsRecurring && (
-                <div className="flex items-center justify-between gap-3 py-2.5 border-b border-[#EAEAE7]">
-                  <label
-                    htmlFor="expense-frequency"
-                    className="text-[13px] text-[#71717A]"
-                  >
-                    Frequency
-                  </label>
-                  <Select
-                    id="expense-frequency"
-                    value={newRecurringFrequency}
-                    onChange={e =>
-                      setNewRecurringFrequency(e.target.value as RecurringFrequency)
-                    }
-                    className="!w-auto min-w-[140px] !h-9 !text-[13px]"
-                  >
-                    <option value="weekly">Weekly</option>
-                    <option value="bi-weekly">Bi-weekly</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="quarterly">Quarterly</option>
-                    <option value="yearly">Yearly</option>
-                  </Select>
+                <div className="flex-none px-5 pt-3 pb-3 flex flex-col gap-3 border-b border-[#EAEAE7]">
+                  <div
+                    className="w-9 h-1 rounded-[2px] bg-[#E4E4E0] self-center md:hidden"
+                    aria-hidden="true"
+                  />
+                  <div className="flex justify-between items-center">
+                    <h2 className="m-0 text-[17px] font-medium tracking-[-0.01em] text-[#0B0B0C]">
+                      Log expense
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={closeSheet}
+                      aria-label="Close"
+                      className="border-0 bg-transparent p-1 text-[#71717A] hover:text-[#0B0B0C] cursor-pointer"
+                    >
+                      <X size={20} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-              )}
 
-              <SwitchRow
-                label="Subscription"
-                checked={newIsSubscription}
-                onToggle={handleToggleSubscription}
-              />
-              <SwitchRow
-                label="Essential"
-                checked={newIsEssential}
-                onToggle={() => setNewIsEssential(prev => !prev)}
-              />
-            </div>
+                <div className="flex-1 min-h-0 overflow-y-auto app-scroll px-5 py-4 flex flex-col gap-5">
+                  <div className="flex items-baseline gap-1 border-b border-[#EAEAE7] pb-3">
+                    <span className="text-[32px] font-medium text-[#A1A1AA]">€</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      aria-label="Amount"
+                      placeholder="0.00"
+                      value={newAmount}
+                      onChange={e => setNewAmount(e.target.value)}
+                      className="flex-1 min-w-0 border-0 bg-transparent outline-none p-0 text-[40px] font-medium tracking-[-0.04em] tabular-nums text-[#0B0B0C] placeholder:text-[#A1A1AA] focus:ring-0"
+                    />
+                  </div>
 
-            <FormError>{formError}</FormError>
+                  <input
+                    type="text"
+                    aria-label="Description"
+                    placeholder="Description"
+                    value={newName}
+                    onChange={e => setNewName(e.target.value)}
+                    className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[15px] bg-white text-[#0B0B0C] placeholder:text-[#A1A1AA] outline-none focus:border-[#0B0B0C] focus:ring-0"
+                  />
 
-            <button
-              type="button"
-              onClick={() => {
-                void handleAdd();
-              }}
-              className="h-12 w-full border-0 rounded-[12px] bg-[#0B0B0C] text-[#FAFAF9] text-[15px] font-medium cursor-pointer hover:bg-[#27272A] transition-colors"
-            >
-              Save
-            </button>
-          </div>
-        </>
-      )}
+                  <div
+                    role="group"
+                    aria-label="Category"
+                    className="flex flex-wrap gap-2"
+                  >
+                    {Object.values(ExpenseCategory).map(cat => {
+                      const active = newCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setNewCategory(cat)}
+                          className={`rounded-full px-3.5 py-[7px] text-[13px] border cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#0B0B0C] text-[#FAFAF9] border-[#0B0B0C]'
+                              : 'bg-white text-[#0B0B0C] border-[#E4E4E0] hover:border-[#0B0B0C]'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[14px] text-[#0B0B0C]">Paid by</span>
+                    <ChipGroup
+                      aria-label="Paid by"
+                      value={newOwner}
+                      onChange={setNewOwner}
+                      options={OWNER_OPTIONS}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <input
+                      id="expense-date"
+                      type="date"
+                      aria-label="Date"
+                      value={newDate}
+                      onChange={e => setNewDate(e.target.value)}
+                      className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[13px] bg-white text-[#0B0B0C] tabular-nums outline-none focus:border-[#0B0B0C] focus:ring-0"
+                    />
+                    <input
+                      id="expense-vendor"
+                      type="text"
+                      aria-label="Vendor"
+                      placeholder="Vendor (optional)"
+                      value={newVendor}
+                      onChange={e => setNewVendor(e.target.value)}
+                      className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[13px] bg-white text-[#0B0B0C] placeholder:text-[#A1A1AA] outline-none focus:border-[#0B0B0C] focus:ring-0"
+                    />
+                  </div>
+
+                  <div className="flex flex-col border-t border-[#EAEAE7]">
+                    <SwitchRow
+                      label="Recurring monthly"
+                      checked={newIsRecurring}
+                      onToggle={handleToggleRecurring}
+                    />
+
+                    {newIsRecurring && (
+                      <div className="flex items-center justify-between gap-3 py-2.5 border-b border-[#EAEAE7]">
+                        <label
+                          htmlFor="expense-frequency"
+                          className="text-[13px] text-[#71717A]"
+                        >
+                          Frequency
+                        </label>
+                        <Select
+                          id="expense-frequency"
+                          value={newRecurringFrequency}
+                          onChange={e =>
+                            setNewRecurringFrequency(e.target.value as RecurringFrequency)
+                          }
+                          className="!w-auto min-w-[140px] !h-9 !text-[13px]"
+                        >
+                          <option value="weekly">Weekly</option>
+                          <option value="bi-weekly">Bi-weekly</option>
+                          <option value="monthly">Monthly</option>
+                          <option value="quarterly">Quarterly</option>
+                          <option value="yearly">Yearly</option>
+                        </Select>
+                      </div>
+                    )}
+
+                    <SwitchRow
+                      label="Subscription"
+                      checked={newIsSubscription}
+                      onToggle={handleToggleSubscription}
+                    />
+                    <SwitchRow
+                      label="Essential"
+                      checked={newIsEssential}
+                      onToggle={() => setNewIsEssential(prev => !prev)}
+                    />
+                  </div>
+
+                  <FormError>{formError}</FormError>
+                </div>
+
+                <div
+                  data-testid="sheet-actions"
+                  className="flex-none border-t border-[#EAEAE7] bg-[#FAFAF9] px-5 pt-3 app-sheet-safe"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleAdd();
+                    }}
+                    className="h-12 w-full border-0 rounded-[12px] bg-[#0B0B0C] text-[#FAFAF9] text-[15px] font-medium cursor-pointer hover:bg-[#27272A] transition-colors"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            </>
+          );
+          return typeof document !== 'undefined' ? createPortal(logSheet, document.body) : logSheet;
+        })()}
     </section>
   );
 };

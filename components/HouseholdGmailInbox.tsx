@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertCircle, Mail, RefreshCw } from 'lucide-react';
 import { Expense, ExpenseCategory, ExpenseOwner } from '../types';
 import {
@@ -127,7 +128,7 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
     }
   };
 
-  return (
+  const content = (
     <>
       <div
         aria-hidden="true"
@@ -138,109 +139,121 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={addable ? 'Review Gmail capture' : 'Information only'}
-        className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[20px] z-50 bg-[#FAFAF9] border-t md:border border-[#EAEAE7] rounded-t-[20px] px-5 pt-3 pb-7 app-sheet-safe shadow-[0_-8px_32px_rgba(0,0,0,0.16)] max-h-[88vh] overflow-y-auto app-scroll flex flex-col gap-3.5 animate-sheet-in"
+        className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[20px] z-50 bg-[#FAFAF9] border-t md:border border-[#EAEAE7] rounded-t-[20px] shadow-[0_-8px_32px_rgba(0,0,0,0.16)] max-h-[90dvh] flex flex-col overflow-hidden animate-sheet-in"
       >
-        <div className="w-9 h-1 rounded-full bg-[#E4E4E0] mx-auto md:hidden" aria-hidden="true" />
+        <div className="flex-none px-5 pt-3 pb-3 flex flex-col gap-3 border-b border-[#EAEAE7]">
+          <div className="w-9 h-1 rounded-full bg-[#E4E4E0] mx-auto md:hidden" aria-hidden="true" />
 
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="m-0 text-[17px] font-medium tracking-[-0.01em] text-[#0B0B0C]">
-            {addable ? 'Review Gmail capture' : 'Information only'}
-          </h2>
-          <Pill tone={item.owner === 'partner' ? 'tertiary' : 'neutral'}>
-            {item.owner === 'partner' ? 'Partner' : 'Me'}
-          </Pill>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="m-0 text-[17px] font-medium tracking-[-0.01em] text-[#0B0B0C]">
+              {addable ? 'Review Gmail capture' : 'Information only'}
+            </h2>
+            <Pill tone={item.owner === 'partner' ? 'tertiary' : 'neutral'}>
+              {item.owner === 'partner' ? 'Partner' : 'Me'}
+            </Pill>
+          </div>
         </div>
 
-        {item.kind === 'incoming' && (
-          <p className="text-[12px] text-[#71717A] m-0">
-            Incoming credit — not logged as an expense.
-          </p>
-        )}
-        {item.kind === 'settlement' && (
-          <p className="text-[12px] text-[#71717A] m-0">
-            Credit card settlement — individual card charges are tracked separately.
-          </p>
-        )}
-        {item.kind === 'flagged' && item.reason && (
-          <p className="text-[12px] font-medium text-[#DC2626] flex items-center gap-1.5 m-0">
-            <AlertCircle size={14} className="flex-none" />
-            Please check: {item.reason}
-          </p>
-        )}
+        <div className="flex-1 min-h-0 overflow-y-auto app-scroll px-5 py-4 flex flex-col gap-3.5">
+          {item.kind === 'incoming' && (
+            <p className="text-[12px] text-[#71717A] m-0">
+              Incoming credit — not logged as an expense.
+            </p>
+          )}
+          {item.kind === 'settlement' && (
+            <p className="text-[12px] text-[#71717A] m-0">
+              Credit card settlement — individual card charges are tracked separately.
+            </p>
+          )}
+          {item.kind === 'flagged' && item.reason && (
+            <p className="text-[12px] font-medium text-[#DC2626] flex items-center gap-1.5 m-0">
+              <AlertCircle size={14} className="flex-none" />
+              Please check: {item.reason}
+            </p>
+          )}
 
-        <p className="font-mono text-[12px] text-[#71717A] p-3 rounded-[10px] bg-white border border-[#EAEAE7] whitespace-pre-wrap m-0">
-          {item.raw_line}
-        </p>
+          <p className="font-mono text-[12px] text-[#71717A] p-3 rounded-[10px] bg-white border border-[#EAEAE7] whitespace-pre-wrap m-0">
+            {item.raw_line}
+          </p>
 
-        {addable && (
-          <>
-            <Field label="Name" htmlFor="household-gmail-name">
-              <Input
-                id="household-gmail-name"
-                type="text"
-                value={name}
-                onChange={e => setName(e.target.value)}
-              />
-            </Field>
-            <Field label="Amount (EUR)" htmlFor="household-gmail-amount">
-              <Input
-                id="household-gmail-amount"
-                inputMode="decimal"
-                value={amount}
-                onChange={e => setAmount(e.target.value)}
-              />
-            </Field>
-            <Field label="Category" htmlFor="household-gmail-category">
-              <Select
-                id="household-gmail-category"
-                value={category}
-                onChange={e => setCategory(e.target.value as ExpenseCategory)}
-              >
-                {Object.values(ExpenseCategory).map(c => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Date" htmlFor="household-gmail-date">
-              <Input
-                id="household-gmail-date"
-                type="date"
-                value={date}
-                onChange={e => setDate(e.target.value)}
-              />
-            </Field>
-            <div className="flex flex-col gap-1.5">
-              <FieldLabel className="ml-1">Owner</FieldLabel>
-              <ChipGroup
-                aria-label="Capture owner"
-                value={owner}
-                onChange={setOwner}
-                options={[
-                  { value: 'me' as ExpenseOwner, label: 'Me' },
-                  { value: 'partner' as ExpenseOwner, label: 'Partner' },
-                ]}
-              />
-            </div>
+          {addable && (
+            <>
+              <Field label="Name" htmlFor="household-gmail-name">
+                <Input
+                  id="household-gmail-name"
+                  type="text"
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                />
+              </Field>
+              <Field label="Amount (EUR)" htmlFor="household-gmail-amount">
+                <Input
+                  id="household-gmail-amount"
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={e => setAmount(e.target.value)}
+                />
+              </Field>
+              <Field label="Category" htmlFor="household-gmail-category">
+                <Select
+                  id="household-gmail-category"
+                  value={category}
+                  onChange={e => setCategory(e.target.value as ExpenseCategory)}
+                >
+                  {Object.values(ExpenseCategory).map(c => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Date" htmlFor="household-gmail-date">
+                <Input
+                  id="household-gmail-date"
+                  type="date"
+                  value={date}
+                  onChange={e => setDate(e.target.value)}
+                />
+              </Field>
+              <div className="flex flex-col gap-1.5">
+                <FieldLabel className="ml-1">Owner</FieldLabel>
+                <ChipGroup
+                  aria-label="Capture owner"
+                  value={owner}
+                  onChange={setOwner}
+                  options={[
+                    { value: 'me' as ExpenseOwner, label: 'Me' },
+                    { value: 'partner' as ExpenseOwner, label: 'Partner' },
+                  ]}
+                />
+              </div>
+            </>
+          )}
 
+          <FormError>{error}</FormError>
+        </div>
+
+        <div
+          data-testid="sheet-actions"
+          className="flex-none border-t border-[#EAEAE7] bg-[#FAFAF9] px-5 pt-3 app-sheet-safe flex flex-col gap-2.5"
+        >
+          {addable && (
             <PrimaryButton onClick={() => { void handleConfirm(); }} disabled={submitting}>
               {submitting ? 'Adding…' : 'Confirm & Add'}
             </PrimaryButton>
-          </>
-        )}
-
-        <FormError>{error}</FormError>
-
-        <div className="grid grid-cols-2 gap-3">
-          <GhostButton onClick={onCancel} disabled={submitting}>
-            Cancel
-          </GhostButton>
-          <GhostButton onClick={() => { void handleDismiss(); }} disabled={submitting}>
-            Dismiss
-          </GhostButton>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <GhostButton onClick={onCancel} disabled={submitting}>
+              Cancel
+            </GhostButton>
+            <GhostButton onClick={() => { void handleDismiss(); }} disabled={submitting}>
+              Dismiss
+            </GhostButton>
+          </div>
         </div>
       </div>
     </>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };
 
 export const HouseholdGmailInbox: React.FC<HouseholdGmailInboxProps> = ({ onAddExpense }) => {
