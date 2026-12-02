@@ -263,6 +263,52 @@ def test_query_spending_recurring_expansion_and_default_30d_window():
     assert [g["key"] for g in one_off_only["groups"]] == ["2026-02", "2026-03"]
 
 
+def test_query_spending_last_days_90_window_and_no_default_note():
+    data = _sample_data()
+    res = query_spending(data, last_days=90)
+    assert res["window"] == {"from": "2025-12-21", "to": "2026-03-20"}
+    assert res["one_off_total_eur"] == 289.90  # e1..e4 (169.90) + e5 (120.00)
+    assert any(item["id"] == "e5" for item in res["top_expenses"])
+    assert not any("defaulted to the last 30 days" in n for n in res["notes"])
+
+
+def test_last_days_overrides_and_end_date_combinations():
+    data = _sample_data()
+
+    # Explicit start_date overrides last_days and adds a note
+    res_override = query_spending(data, start_date="2026-03-01", last_days=90, include_recurring=False)
+    assert res_override["window"] == {"from": "2026-03-01", "to": "2026-03-20"}
+    assert res_override["total_eur"] == 159.20
+    assert any("Explicit start_date was provided; ignored last_days." in n for n in res_override["notes"])
+
+    # end_date + last_days computes [end_date - (last_days - 1), end_date]
+    res_end = query_spending(data, end_date="2026-03-10", last_days=10, include_recurring=False)
+    assert res_end["window"] == {"from": "2026-03-01", "to": "2026-03-10"}
+    assert res_end["total_eur"] == 29.90  # e3 on 2026-03-10
+
+    # Same combinations on search_expenses
+    s_override = search_expenses(data, query="coat", start_date="2026-03-01", last_days=90)
+    assert s_override["window"] == {"from": "2026-03-01", "to": "2026-03-20"}
+    assert s_override["count"] == 0
+    assert any("Explicit start_date was provided; ignored last_days." in n for n in s_override["notes"])
+
+    s_end = search_expenses(data, query="coat", end_date="2026-01-20", last_days=10)
+    assert s_end["window"] == {"from": "2026-01-11", "to": "2026-01-20"}
+    assert s_end["count"] == 1
+    assert s_end["matches"][0]["id"] == "e5"
+
+
+@pytest.mark.parametrize("bad_last_days", [0, -5, True, False])
+def test_invalid_last_days_raises_value_error(bad_last_days):
+    data = _sample_data()
+    with pytest.raises(ValueError, match="last_days"):
+        query_spending(data, last_days=bad_last_days)
+    with pytest.raises(ValueError, match="last_days"):
+        compare_owners(data, last_days=bad_last_days)
+    with pytest.raises(ValueError, match="last_days"):
+        search_expenses(data, query="coat", last_days=bad_last_days)
+
+
 def test_recurring_day31_clamping_without_drift():
     row = {
         "id": "r31",
@@ -308,6 +354,18 @@ def test_search_expenses_multi_token_and_filters():
     assert all_food["total_eur"] == 140.00  # 85.10 + 44.20 + 10.70
 
 
+def test_search_expenses_last_days_window():
+    data = _sample_data()
+    res_30 = search_expenses(data, query="coat", last_days=30)
+    assert res_30["count"] == 0
+    assert res_30["window"] == {"from": "2026-02-19", "to": "2026-03-20"}
+
+    res_90 = search_expenses(data, query="coat", last_days=90)
+    assert res_90["count"] == 1
+    assert res_90["matches"][0]["id"] == "e5"
+    assert res_90["window"] == {"from": "2025-12-21", "to": "2026-03-20"}
+
+
 # --- 3. compare_owners --------------------------------------------------------
 
 def test_compare_owners_breakdown_and_zero_partner_notes():
@@ -338,6 +396,21 @@ def test_compare_owners_breakdown_and_zero_partner_notes():
     res_empty_window = compare_owners(data, start_date="2026-01-01", end_date="2026-01-31", include_recurring=False)
     assert res_empty_window["partner"]["count"] == 0
     assert any("Partner has 0 expenses in this window" in n for n in res_empty_window["notes"])
+
+
+def test_compare_owners_last_days_90_includes_e5():
+    data = _sample_data()
+    res = compare_owners(data, last_days=90, include_recurring=False)
+    assert res["window"] == {"from": "2025-12-21", "to": "2026-03-20"}
+    # me: e1 (85.10) + e4 (10.70) + e5 (120.00) = 215.80
+    assert res["me"]["total_eur"] == 215.80
+    assert res["me"]["count"] == 3
+    assert res["me"]["by_category"] == {"Other": 120.0, "Food": 95.8}
+    # partner: e2 (44.20) + e3 (29.90) = 74.10
+    assert res["partner"]["total_eur"] == 74.10
+    assert res["partner"]["count"] == 2
+    assert res["combined"]["total_eur"] == 289.90
+    assert not any("defaulted to the last 30 days" in n for n in res["notes"])
 
 
 # --- 4. get_monthly_budget ----------------------------------------------------

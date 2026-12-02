@@ -331,3 +331,59 @@ def test_chat_endpoints_require_authentication(app_and_client):
 
     assert client.get("/api/chat/status").status_code == 401
     assert client.post("/api/chat/ask", json={"message": "hello"}).status_code == 401
+
+
+def test_chat_ask_injects_as_of_date_in_instructions_before_first_tool_call(app_and_client):
+    from api.chat.analytics import today_berlin
+    from pydantic_ai.messages import ModelResponse, TextPart
+
+    _app, client = app_and_client
+    captured_instructions: list[str] = []
+
+    def inspect_instructions(messages, info: AgentInfo):
+        captured_instructions.append(info.instructions or "")
+        return ModelResponse(parts=[TextPart(content="Noted today's date.")])
+
+    with finance_chat_agent.override(model=FunctionModel(inspect_instructions)):
+        resp = client.post(
+            "/api/chat/ask",
+            json={"message": "Compare my spending vs my wife's spending in the last 90 days"},
+        )
+
+    assert resp.status_code == 200
+    expected_date = today_berlin().isoformat()
+    assert resp.json()["data_as_of"] == expected_date
+    assert len(captured_instructions) == 1
+    assert expected_date in captured_instructions[0]
+    assert "last_days" in captured_instructions[0]
+
+
+def test_chat_ask_compare_owners_invalid_last_days_returns_error_dict(app_and_client):
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+
+    _app, client = app_and_client
+    tool_returns: list[object] = []
+
+    def call_with_zero_last_days(messages, info: AgentInfo):
+        for msg in messages:
+            for part in msg.parts:
+                if isinstance(part, ToolReturnPart) and part.tool_name == "compare_owners":
+                    tool_returns.append(part.content)
+        if not tool_returns:
+            return ModelResponse(
+                parts=[ToolCallPart(tool_name="compare_owners", args={"last_days": 0})]
+            )
+        return ModelResponse(parts=[TextPart(content="Handled invalid last_days cleanly.")])
+
+    with finance_chat_agent.override(model=FunctionModel(call_with_zero_last_days)):
+        resp = client.post(
+            "/api/chat/ask",
+            json={"message": "Compare spending for last 0 days"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["reply"] == "Handled invalid last_days cleanly."
+    assert len(tool_returns) == 1
+    assert isinstance(tool_returns[0], dict)
+    assert "error" in tool_returns[0]
+    assert "last_days" in tool_returns[0]["error"]
