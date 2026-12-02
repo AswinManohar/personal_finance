@@ -196,6 +196,26 @@ def get_financial_overview(ctx: RunContext[ChatDeps]) -> dict:
     return _analytics.get_financial_overview(ctx.deps.data)
 
 
+@finance_chat_agent.tool
+def forecast_expenses(
+    ctx: RunContext[ChatDeps],
+    months_ahead: int = 3,
+    lookback_months: int = 3,
+    owner: Literal["all", "me", "partner"] = "all",
+) -> dict:
+    """Forecast upcoming monthly expenses from the past N complete calendar months (default 3) of one-off spending plus scheduled recurring bills."""
+    ctx.deps.tools_used.append("forecast_expenses")
+    try:
+        return _analytics.forecast_expenses(
+            ctx.deps.data,
+            months_ahead=months_ahead,
+            lookback_months=lookback_months,
+            owner=owner,
+        )
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+
 def _build_message_history(history: Sequence[Union[ChatTurn, dict]]) -> list[ModelMessage]:
     messages: list[ModelMessage] = []
     for raw_turn in history[-20:]:

@@ -244,7 +244,7 @@ def test_chat_ask_invokes_tools_with_test_model(app_and_client):
     assert parsed["get_financial_overview"]["net_worth"] == 10000.0
 
 
-def test_chat_ask_all_six_tools_run_cleanly(app_and_client):
+def test_chat_ask_all_seven_tools_run_cleanly(app_and_client):
     _app, client = app_and_client
     with finance_chat_agent.override(model=TestModel()):
         resp = client.post("/api/chat/ask", json={"message": "Give me a full household report"})
@@ -257,7 +257,79 @@ def test_chat_ask_all_six_tools_run_cleanly(app_and_client):
         "get_monthly_budget",
         "get_recurring_and_subscriptions",
         "get_financial_overview",
+        "forecast_expenses",
     }
+
+
+def test_chat_ask_invokes_forecast_expenses_with_test_model(store, app_and_client):
+    import json
+    from datetime import date
+    from api.chat.analytics import _add_months_clamped, today_berlin
+
+    _app, client = app_and_client
+    today = today_berlin()
+    prev_month = _add_months_clamped(date(today.year, today.month, 1), -1)
+    prev_anchor = _add_months_clamped(date(today.year, today.month, 1), -4)
+    store["user_expenses"].extend(
+        [
+            {
+                "id": "e-hist-1",
+                "user_key": "user-1",
+                "name": "Historic Groceries",
+                "vendor": "REWE",
+                "amount": 300.0,
+                "category": "Food",
+                "is_recurring": False,
+                "recurring_frequency": None,
+                "is_subscription": None,
+                "is_essential": True,
+                "owner": "me",
+                "date": prev_month.replace(day=10).isoformat(),
+                "deleted": False,
+            },
+            {
+                "id": "r-rent",
+                "user_key": "user-1",
+                "name": "Rent",
+                "vendor": "Vonovia",
+                "amount": 1000.0,
+                "category": "Housing",
+                "is_recurring": True,
+                "recurring_frequency": "monthly",
+                "is_subscription": False,
+                "is_essential": True,
+                "owner": "me",
+                "date": prev_anchor.replace(day=1).isoformat(),
+                "deleted": False,
+            },
+        ]
+    )
+
+    model = TestModel(call_tools=["forecast_expenses"])
+
+    with finance_chat_agent.override(model=model):
+        resp = client.post(
+            "/api/chat/ask",
+            json={"message": "Forecast our expenses for the next 3 months"},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["tools_used"] == ["forecast_expenses"]
+    parsed = json.loads(body["reply"])
+    fc = parsed["forecast_expenses"]
+    assert fc["owner"] == "all"
+    assert fc["lookback_months"] == 3
+    assert fc["months_ahead"] == 3
+    assert len(fc["baseline_months"]) == 3
+    assert len(fc["forecast_months"]) == 3
+    assert fc["recurring_monthly_baseline_eur"] == 1000.0
+    assert fc["avg_variable_monthly_eur"] == 100.0
+    assert fc["expected_monthly_total_eur"] == 1100.0
+    assert fc["horizon_total_eur"] == 3300.0
+    assert fc["active_months_count"] == 1
+    assert fc["active_only_monthly_total_eur"] == 1300.0
+    assert [c["category"] for c in fc["by_category"]] == ["Housing", "Food"]
 
 
 def test_chat_ask_passes_history_to_model(app_and_client):

@@ -12,6 +12,7 @@ import pytest
 from api.chat.analytics import (
     HouseholdFinanceData,
     compare_owners,
+    forecast_expenses,
     get_financial_overview,
     get_monthly_budget,
     get_recurring_and_subscriptions,
@@ -590,3 +591,323 @@ def test_financial_overview_remaining_loan_fallback_and_zero_essentials():
     assert ov["net_worth"] == 3800.0
     assert ov["emergency_fund"]["runway_months"] is None
     assert any("remainingLoan" in n for n in ov["notes"])
+
+
+# --- 7. forecast_expenses -----------------------------------------------------
+
+def test_forecast_expenses_three_month_baseline_decimal_precision_and_categories():
+    data = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        pending_captures_count=1,
+        expenses=[
+            # Recurring monthly bills (active across baseline + forecast)
+            {
+                "id": "r-rent",
+                "name": "Rent",
+                "amount": 1200.00,
+                "category": "Housing",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "date": "2025-11-01",
+                "owner": "me",
+            },
+            {
+                "id": "r-gym",
+                "name": "Gym",
+                "amount": 30.00,
+                "category": "Entertainment",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "date": "2025-11-15",
+                "owner": "partner",
+            },
+            # Recurring without valid anchor date -> monthly_amount fallback
+            {
+                "id": "r-util",
+                "name": "Electricity",
+                "amount": 60.00,
+                "category": "Utilities",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "date": None,
+                "owner": "me",
+            },
+            # Baseline month 2025-12: 150.00 (2 items)
+            {
+                "id": "o1",
+                "name": "Groceries Dec",
+                "amount": 100.10,
+                "category": "Food",
+                "isRecurring": False,
+                "date": "2025-12-05",
+                "owner": "me",
+            },
+            {
+                "id": "o2",
+                "name": "Train Dec",
+                "amount": 49.90,
+                "category": "Transport",
+                "isRecurring": False,
+                "date": "2025-12-18",
+                "owner": "partner",
+            },
+            # Baseline month 2026-01: 300.00 (2 items)
+            {
+                "id": "o3",
+                "name": "Groceries Jan",
+                "amount": 200.00,
+                "category": "Food",
+                "isRecurring": False,
+                "date": "2026-01-10",
+                "owner": "me",
+            },
+            {
+                "id": "o4",
+                "name": "Shoes Jan",
+                "amount": 100.00,
+                "category": "Other",
+                "isRecurring": False,
+                "date": "2026-01-20",
+                "owner": "me",
+            },
+            # Baseline month 2026-02: 450.00 (1 item)
+            {
+                "id": "o5",
+                "name": "Groceries Feb",
+                "amount": 450.00,
+                "category": "Food",
+                "isRecurring": False,
+                "date": "2026-02-14",
+                "owner": "partner",
+            },
+            # Partial current month 2026-03 -> must be excluded from baseline
+            {
+                "id": "o-curr",
+                "name": "March Splurge",
+                "amount": 999.99,
+                "category": "Food",
+                "isRecurring": False,
+                "date": "2026-03-10",
+                "owner": "me",
+            },
+        ],
+    )
+
+    res = forecast_expenses(data)
+    assert res["as_of"] == "2026-03-20"
+    assert res["owner"] == "all"
+    assert res["lookback_months"] == 3
+    assert res["months_ahead"] == 3
+
+    assert [m["month"] for m in res["baseline_months"]] == ["2025-12", "2026-01", "2026-02"]
+    assert res["baseline_months"] == [
+        {"month": "2025-12", "one_off_eur": 150.0, "recurring_eur": 1290.0, "total_eur": 1440.0, "one_off_count": 2},
+        {"month": "2026-01", "one_off_eur": 300.0, "recurring_eur": 1290.0, "total_eur": 1590.0, "one_off_count": 2},
+        {"month": "2026-02", "one_off_eur": 450.0, "recurring_eur": 1290.0, "total_eur": 1740.0, "one_off_count": 1},
+    ]
+
+    assert res["recurring_monthly_baseline_eur"] == 1290.0
+    assert res["avg_variable_monthly_eur"] == 300.0
+    assert res["expected_monthly_total_eur"] == 1590.0
+    assert res["low_monthly_total_eur"] == 1440.0
+    assert res["high_monthly_total_eur"] == 1740.0
+    assert res["active_months_count"] == 3
+    assert res["empty_baseline_months"] == []
+    assert res["active_only_monthly_total_eur"] is None
+
+    assert [m["month"] for m in res["forecast_months"]] == ["2026-03", "2026-04", "2026-05"]
+    for fm in res["forecast_months"]:
+        assert fm["scheduled_recurring_eur"] == 1290.0
+        assert fm["expected_variable_eur"] == 300.0
+        assert fm["expected_total_eur"] == 1590.0
+        assert fm["low_total_eur"] == 1440.0
+        assert fm["high_total_eur"] == 1740.0
+    assert res["horizon_total_eur"] == 4770.0
+
+    assert [c["category"] for c in res["by_category"]] == [
+        "Housing",
+        "Food",
+        "Utilities",
+        "Other",
+        "Entertainment",
+        "Transport",
+    ]
+    by_cat = {c["category"]: c for c in res["by_category"]}
+    assert by_cat["Housing"] == {
+        "category": "Housing",
+        "recurring_monthly_eur": 1200.0,
+        "avg_variable_monthly_eur": 0.0,
+        "forecast_monthly_eur": 1200.0,
+        "share_pct": 75.47,
+    }
+    assert by_cat["Food"] == {
+        "category": "Food",
+        "recurring_monthly_eur": 0.0,
+        "avg_variable_monthly_eur": 250.03,
+        "forecast_monthly_eur": 250.03,
+        "share_pct": 15.73,
+    }
+    assert by_cat["Other"]["avg_variable_monthly_eur"] == 33.33
+    assert by_cat["Transport"]["avg_variable_monthly_eur"] == 16.63
+
+    assert any("2025-12 to 2026-02" in n for n in res["notes"])
+    assert any("1 pending Gmail capture is" in n for n in res["notes"])
+
+    # Exact Decimal horizon sum (3 * (100/3) == 100.00, not 99.99)
+    repeating = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        expenses=[
+            {"id": "x1", "name": "A", "amount": 100.00, "category": "Food", "isRecurring": False, "date": "2026-01-10", "owner": "me"},
+        ],
+    )
+    rep_res = forecast_expenses(repeating, months_ahead=3, lookback_months=3)
+    assert rep_res["avg_variable_monthly_eur"] == 33.33
+    assert rep_res["horizon_total_eur"] == 100.0
+
+
+def test_forecast_expenses_empty_baseline_month_detection_and_caveat():
+    data = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        expenses=[
+            {
+                "id": "r1",
+                "name": "Rent",
+                "amount": 1000.00,
+                "category": "Housing",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "date": "2025-01-01",
+                "owner": "me",
+            },
+            # 2025-12 has 0 one-offs; 2026-01 has 120; 2026-02 has 180
+            {
+                "id": "o1",
+                "name": "Food Jan",
+                "amount": 120.00,
+                "category": "Food",
+                "isRecurring": False,
+                "date": "2026-01-12",
+                "owner": "me",
+            },
+            {
+                "id": "o2",
+                "name": "Food Feb",
+                "amount": 180.00,
+                "category": "Food",
+                "isRecurring": False,
+                "date": "2026-02-12",
+                "owner": "me",
+            },
+        ],
+    )
+    res = forecast_expenses(data)
+    assert res["active_months_count"] == 2
+    assert res["empty_baseline_months"] == ["2025-12"]
+    assert res["avg_variable_monthly_eur"] == 100.0
+    assert res["expected_monthly_total_eur"] == 1100.0
+    assert res["low_monthly_total_eur"] == 1000.0
+    assert res["high_monthly_total_eur"] == 1180.0
+    assert res["active_only_monthly_total_eur"] == 1150.0
+    assert any(
+        "Baseline month(s) 2025-12 had 0 one-off expenses logged" in n
+        and "€150.00/mo (€1150.00/mo with recurring)" in n
+        for n in res["notes"]
+    )
+
+
+def test_forecast_expenses_irregular_recurring_bill_spikes_forecast_month():
+    data = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        expenses=[
+            {
+                "id": "r-rent",
+                "name": "Rent",
+                "amount": 1000.00,
+                "category": "Housing",
+                "isRecurring": True,
+                "recurringFrequency": "monthly",
+                "date": "2025-01-01",
+                "owner": "me",
+            },
+            # Yearly bill due in April (monthly equivalent = 50.00)
+            {
+                "id": "r-ins",
+                "name": "Car Insurance",
+                "amount": 600.00,
+                "category": "Transport",
+                "isRecurring": True,
+                "recurringFrequency": "yearly",
+                "date": "2025-04-15",
+                "owner": "me",
+            },
+            # Quarterly bill due in Feb and May (monthly equivalent = 20.00)
+            {
+                "id": "r-q",
+                "name": "Broadcast Fee",
+                "amount": 60.00,
+                "category": "Utilities",
+                "isRecurring": True,
+                "recurringFrequency": "quarterly",
+                "date": "2025-11-10",
+                "owner": "me",
+            },
+            {"id": "o1", "name": "Dec", "amount": 300.0, "category": "Food", "isRecurring": False, "date": "2025-12-10", "owner": "me"},
+            {"id": "o2", "name": "Jan", "amount": 300.0, "category": "Food", "isRecurring": False, "date": "2026-01-10", "owner": "me"},
+            {"id": "o3", "name": "Feb", "amount": 300.0, "category": "Food", "isRecurring": False, "date": "2026-02-10", "owner": "me"},
+        ],
+    )
+    res = forecast_expenses(data, months_ahead=3, lookback_months=3)
+    assert res["recurring_monthly_baseline_eur"] == 1070.0
+    assert res["expected_monthly_total_eur"] == 1370.0
+
+    by_month = {m["month"]: m for m in res["forecast_months"]}
+    assert by_month["2026-03"]["scheduled_recurring_eur"] == 1000.0
+    assert by_month["2026-03"]["expected_total_eur"] == 1300.0
+    assert by_month["2026-04"]["scheduled_recurring_eur"] == 1600.0
+    assert by_month["2026-04"]["expected_total_eur"] == 1900.0
+    assert by_month["2026-05"]["scheduled_recurring_eur"] == 1060.0
+    assert by_month["2026-05"]["expected_total_eur"] == 1360.0
+    assert res["horizon_total_eur"] == 4560.0
+
+
+def test_forecast_expenses_owner_filtering_and_partner_note():
+    data = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        expenses=[
+            {"id": "r1", "name": "Rent", "amount": 1000.0, "category": "Housing", "isRecurring": True, "recurringFrequency": "monthly", "date": "2025-01-01", "owner": "me"},
+            {"id": "r2", "name": "Streaming", "amount": 20.0, "category": "Entertainment", "isRecurring": True, "recurringFrequency": "monthly", "date": "2025-01-01", "owner": "partner"},
+            {"id": "o1", "name": "Me Food", "amount": 300.0, "category": "Food", "isRecurring": False, "date": "2026-01-05", "owner": "me"},
+            {"id": "o2", "name": "Partner Food", "amount": 90.0, "category": "Food", "isRecurring": False, "date": "2026-02-05", "owner": "partner"},
+        ],
+    )
+    me_res = forecast_expenses(data, owner="me")
+    assert me_res["owner"] == "me"
+    assert me_res["recurring_monthly_baseline_eur"] == 1000.0
+    assert me_res["avg_variable_monthly_eur"] == 100.0
+    assert me_res["expected_monthly_total_eur"] == 1100.0
+
+    partner_res = forecast_expenses(data, owner="partner")
+    assert partner_res["owner"] == "partner"
+    assert partner_res["recurring_monthly_baseline_eur"] == 20.0
+    assert partner_res["avg_variable_monthly_eur"] == 30.0
+    assert partner_res["expected_monthly_total_eur"] == 50.0
+    assert not any("No partner expenses" in n for n in partner_res["notes"])
+
+    no_partner = HouseholdFinanceData(
+        as_of=date(2026, 3, 20),
+        expenses=[
+            {"id": "o1", "name": "Me Only", "amount": 60.0, "category": "Food", "isRecurring": False, "date": "2026-01-05", "owner": "me"},
+        ],
+    )
+    empty_partner = forecast_expenses(no_partner, owner="partner")
+    assert empty_partner["expected_monthly_total_eur"] == 0.0
+    assert any("No partner expenses are logged yet." in n for n in empty_partner["notes"])
+
+
+@pytest.mark.parametrize("bad_val", [0, -1, 13, True, False, 3.5, "3"])
+def test_forecast_expenses_invalid_month_counts_raise_value_error(bad_val):
+    data = _sample_data()
+    with pytest.raises(ValueError, match="months_ahead"):
+        forecast_expenses(data, months_ahead=bad_val)
+    with pytest.raises(ValueError, match="lookback_months"):
+        forecast_expenses(data, lookback_months=bad_val)

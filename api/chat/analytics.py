@@ -1056,3 +1056,184 @@ def get_financial_overview(data: HouseholdFinanceData) -> dict:
         "recent_savings_history": recent_history,
         "notes": notes,
     }
+
+
+def _validate_month_count(value, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not (1 <= value <= 12):
+        raise ValueError(f"{name} must be an integer between 1 and 12")
+    return value
+
+
+def _recurring_in_month(matching_recurring: list[dict], lo: date, hi: date) -> Decimal:
+    total = Decimal(0)
+    for e in matching_recurring:
+        if _safe_expense_date(e) is None:
+            total += monthly_amount(e)
+        else:
+            for occ in occurrences_in_window(e, lo, hi):
+                total += occ["amount_decimal"]
+    return total
+
+
+def forecast_expenses(
+    data: HouseholdFinanceData,
+    *,
+    months_ahead: int = 3,
+    lookback_months: int = 3,
+    owner: str = "all",
+) -> dict:
+    owner_norm = _normalize_owner_filter(owner)
+    months_ahead = _validate_month_count(months_ahead, "months_ahead")
+    lookback_months = _validate_month_count(lookback_months, "lookback_months")
+
+    current_month_start = date(data.as_of.year, data.as_of.month, 1)
+
+    matching_recurring: list[dict] = []
+    matching_one_offs: list[tuple[date, Decimal, str]] = []
+    for e in data.expenses:
+        row_owner = _owner(e)
+        if owner_norm != "all" and row_owner != owner_norm:
+            continue
+        if e.get("isRecurring"):
+            matching_recurring.append(e)
+        else:
+            d = _safe_expense_date(e)
+            if d is None:
+                continue
+            matching_one_offs.append((d, num(e.get("amount")), e.get("category") or "Other"))
+
+    baseline_months: list[dict] = []
+    baseline_one_offs: list[Decimal] = []
+    baseline_one_off_counts: list[int] = []
+    baseline_cat_oneoff: dict[str, Decimal] = {}
+
+    for k in range(lookback_months, 0, -1):
+        m_start = _add_months_clamped(current_month_start, -k)
+        lo, hi = month_bounds(m_start)
+
+        one_off_total = Decimal(0)
+        one_off_count = 0
+        for d, amt, cat in matching_one_offs:
+            if lo <= d <= hi:
+                one_off_total += amt
+                one_off_count += 1
+                baseline_cat_oneoff[cat] = baseline_cat_oneoff.get(cat, Decimal(0)) + amt
+
+        recurring_total = _recurring_in_month(matching_recurring, lo, hi)
+        baseline_one_offs.append(one_off_total)
+        baseline_one_off_counts.append(one_off_count)
+        baseline_months.append(
+            {
+                "month": f"{lo.year:04d}-{lo.month:02d}",
+                "one_off_eur": q2(one_off_total),
+                "recurring_eur": q2(recurring_total),
+                "total_eur": q2(one_off_total + recurring_total),
+                "one_off_count": one_off_count,
+            }
+        )
+
+    recurring_monthly = sum((monthly_amount(e) for e in matching_recurring), Decimal(0))
+    avg_variable_monthly = sum(baseline_one_offs, Decimal(0)) / Decimal(lookback_months)
+    min_variable = min(baseline_one_offs)
+    max_variable = max(baseline_one_offs)
+    expected_monthly_total = recurring_monthly + avg_variable_monthly
+    low_monthly_total = recurring_monthly + min_variable
+    high_monthly_total = recurring_monthly + max_variable
+
+    notes: list[str] = [
+        f"Forecast combines scheduled recurring bills with the {lookback_months}-month average of one-off spending across complete calendar months ({baseline_months[0]['month']} to {baseline_months[-1]['month']})."
+    ]
+
+    active_one_offs = [
+        amt for amt, cnt in zip(baseline_one_offs, baseline_one_off_counts) if cnt > 0
+    ]
+    empty_months = [m["month"] for m in baseline_months if m["one_off_count"] == 0]
+    active_only_monthly_total: Optional[float] = None
+    if 0 < len(active_one_offs) < lookback_months:
+        active_avg_var = sum(active_one_offs, Decimal(0)) / Decimal(len(active_one_offs))
+        active_only_monthly_total = q2(recurring_monthly + active_avg_var)
+        notes.append(
+            f"Baseline month(s) {', '.join(empty_months)} had 0 one-off expenses logged, which lowers the {lookback_months}-month variable average; across the {len(active_one_offs)} active month(s), average variable spend was €{q2(active_avg_var):.2f}/mo (€{active_only_monthly_total:.2f}/mo with recurring)."
+        )
+
+    forecast_months: list[dict] = []
+    horizon_total = Decimal(0)
+    for k in range(0, months_ahead):
+        m_start = _add_months_clamped(current_month_start, k)
+        lo, hi = month_bounds(m_start)
+
+        scheduled_recurring = _recurring_in_month(matching_recurring, lo, hi)
+        expected_total = scheduled_recurring + avg_variable_monthly
+        low_total = scheduled_recurring + min_variable
+        high_total = scheduled_recurring + max_variable
+        horizon_total += expected_total
+
+        forecast_months.append(
+            {
+                "month": f"{lo.year:04d}-{lo.month:02d}",
+                "scheduled_recurring_eur": q2(scheduled_recurring),
+                "expected_variable_eur": q2(avg_variable_monthly),
+                "expected_total_eur": q2(expected_total),
+                "low_total_eur": q2(low_total),
+                "high_total_eur": q2(high_total),
+            }
+        )
+
+    rec_by_cat: dict[str, Decimal] = {}
+    for e in matching_recurring:
+        cat = e.get("category") or "Other"
+        rec_by_cat[cat] = rec_by_cat.get(cat, Decimal(0)) + monthly_amount(e)
+
+    all_categories = set(rec_by_cat.keys()) | set(baseline_cat_oneoff.keys())
+    category_rows: list[tuple[Decimal, str, dict]] = []
+    for cat in all_categories:
+        rec_cat = rec_by_cat.get(cat, Decimal(0))
+        var_cat = baseline_cat_oneoff.get(cat, Decimal(0)) / Decimal(lookback_months)
+        fc_cat = rec_cat + var_cat
+        share_pct = (
+            q2((fc_cat / expected_monthly_total) * Decimal(100))
+            if expected_monthly_total > 0
+            else 0.0
+        )
+        category_rows.append(
+            (
+                fc_cat,
+                cat,
+                {
+                    "category": cat,
+                    "recurring_monthly_eur": q2(rec_cat),
+                    "avg_variable_monthly_eur": q2(var_cat),
+                    "forecast_monthly_eur": q2(fc_cat),
+                    "share_pct": share_pct,
+                },
+            )
+        )
+    category_rows.sort(key=lambda item: (-item[0], item[1]))
+    by_category = [row for _, _, row in category_rows]
+
+    if owner_norm == "partner" and not any(_owner(e) == "partner" for e in data.expenses):
+        notes.append("No partner expenses are logged yet.")
+
+    pending = _pending_note(data)
+    if pending:
+        notes.append(pending)
+
+    return {
+        "as_of": data.as_of.isoformat(),
+        "owner": owner_norm,
+        "lookback_months": lookback_months,
+        "months_ahead": months_ahead,
+        "baseline_months": baseline_months,
+        "recurring_monthly_baseline_eur": q2(recurring_monthly),
+        "avg_variable_monthly_eur": q2(avg_variable_monthly),
+        "expected_monthly_total_eur": q2(expected_monthly_total),
+        "low_monthly_total_eur": q2(low_monthly_total),
+        "high_monthly_total_eur": q2(high_monthly_total),
+        "active_months_count": len(active_one_offs),
+        "empty_baseline_months": empty_months,
+        "active_only_monthly_total_eur": active_only_monthly_total,
+        "horizon_total_eur": q2(horizon_total),
+        "forecast_months": forecast_months,
+        "by_category": by_category,
+        "notes": notes,
+    }
