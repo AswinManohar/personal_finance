@@ -6,17 +6,25 @@ statement-review pipeline that reads a bank PDF and checks it against what you a
 It runs as a web app and as an Android app (Capacitor) off the same React codebase, backed by a
 FastAPI service and Supabase.
 
+## Household Finance Chat Demo (Mobile)
+
+Recorded on Android (with synthetic household data). Ask Cashflow computes every figure deterministically in Python `Decimal` via read-only analytics tools (`compare_owners`, `forecast_expenses`, `query_spending`, `get_monthly_budget`, `get_recurring_and_subscriptions`, `get_financial_overview`, `search_expenses`) and displays the tools used and data cutoff date on every answer.
+
+<p align="center">
+  <img src="docs/assets/cashflow-chat-mobile-demo.gif" alt="Cashflow mobile Household Finance Chat product demo" width="320" />
+</p>
+
 ## What it does
 
 | Screen | Purpose |
 |---|---|
+| Expenses | Log one-time, recurring, and incoming cash, monthly incoming cash & auto-saved unspent balance, dual-Gmail Sparkasse review inbox |
+| Net Worth | Assets against liabilities, net worth history snapshots, auto-saved monthly unspent cash |
+| Debts | Payoff ordering and avalanche simulation |
+| Projection | Multi-year cash projection plus 3-month-based expense forecast (`3M`/`6M`/`12M`) |
+| Chat | Tool-grounded household finance Q&A for both partners (spending splits, overspending excluding recurring/subscriptions, 3-month forecasts, budgets, net worth) |
 | Savings Hub | Total assets, emergency-fund runway, distribution mix |
-| Expenses | Log one-time and recurring spending, flag essentials |
-| Net Worth | Assets against liabilities |
-| Debts | Payoff ordering and simulation |
-| FIRE | Financial-independence projection |
-| Goals | Goal-based savings tracking |
-| Calculator | Compound-growth projections |
+| FIRE / Goals / Calculator | Financial independence, goal tracking, compound-growth projections |
 | Statement Review | Upload a bank statement PDF and get it cross-checked |
 | Portfolio / Stocks | Holdings that feed Total Assets |
 | Data | Sync, export, integration tokens, account |

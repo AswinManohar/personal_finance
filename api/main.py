@@ -1,9 +1,9 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from api.observability import configure_observability
-from api.routers import expenses, integration_finances, integrations, merchants, statements
+from api.routers import chat, expenses, gmail, integration_finances, integrations, merchants, statements
 from dotenv import load_dotenv
 import os
 
@@ -32,13 +32,39 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Personal-Token", "X-Integration-Token"],
 )
+
+_CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "font-src 'self' data:; "
+    "img-src 'self' data:; "
+    "connect-src 'self' https://ognusjgoyvhihypbtgvl.supabase.co https://*.supabase.co "
+    "https://oauth2.googleapis.com https://gmail.googleapis.com; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Content-Security-Policy", _CSP_POLICY)
+    return response
 
 app.include_router(expenses.router, prefix="/api")
 app.include_router(statements.router, prefix="/api")
 app.include_router(merchants.router, prefix="/api")
+app.include_router(gmail.router, prefix="/api")
+app.include_router(chat.router, prefix="/api")
 # Service-to-service feeds (e.g. Life OS, Hermes). integrations.router is
 # read-only; integration_finances.router adds read_write loan/stock edits.
 # Both are registered before the SPA catch-all below so /v1/* resolves to the

@@ -3,160 +3,103 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Debts } from '../../components/Debts';
-import { Loan, NetWorthState, Expense, ExpenseCategory, EmergencyFundState } from '../../types';
+import { Loan, NetWorthState } from '../../types';
 
 const loans: Loan[] = [
-  { id: 'l1', name: 'Sparkasse Loan', balance: 36000, interestRate: 7.5, monthlyPayment: 500 },
+  { id: 'l1', name: 'Sparkasse Loan', lender: 'Sparkasse', balance: 36000, interestRate: 7.5, monthlyPayment: 500 },
   { id: 'l2', name: 'Dispo', balance: 1200, interestRate: 11, monthlyPayment: 50 },
 ];
 
 const nw = { accumulatedSavings: 38000 } as NetWorthState;
 
 describe('Debts tab', () => {
-  it('orders loans by interest rate (avalanche) and marks the top one', () => {
+  it('orders loans by interest rate (avalanche) and names the highest-APR loan in the tip', () => {
     render(<Debts loans={loans} setLoans={() => {}} netWorthData={nw} />);
     const rows = screen.getAllByTestId('loan-row');
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain('Dispo');
-    // Written in sentence case and uppercased by CSS, so screen readers get
-    // "Pay First" rather than a spelled-out acronym.
-    expect(rows[0].textContent).toContain('Pay First');
+    expect(rows[0].textContent).toContain('11% APR');
     expect(rows[1].textContent).toContain('Sparkasse Loan');
+    expect(rows[1].textContent).toContain('Sparkasse · 7.5% APR');
+    expect(
+      screen.getByText(/Dispo has the highest rate at 11%\. Extra payments there save the most interest\./),
+    ).toBeTruthy();
   });
 
-  it('shows per-loan monthly interest and totals', () => {
-    render(<Debts loans={loans} setLoans={() => {}} netWorthData={nw} />);
-    expect(document.body.textContent).toContain('€225'); // 36k @ 7.5%
-    expect(document.body.textContent).toContain('€11');  // 1.2k @ 11%
-    expect(document.body.textContent).toContain('€37,200'); // total balance
-  });
+  it('shows total debt, combined monthly payment, and cleared state when empty', () => {
+    const { unmount } = render(<Debts loans={loans} setLoans={() => {}} netWorthData={nw} />);
+    expect(screen.getByTestId('debts-total-hero').textContent).toBe('€37,200');
+    expect(document.body.textContent).toContain('€550/mo');
+    unmount();
 
-  it('adds a loan through the form', () => {
-    const setLoans = vi.fn();
-    render(<Debts loans={[]} setLoans={setLoans} netWorthData={nw} />);
-    // Balance is no longer an input — it comes out of the schedule.
-    fireEvent.change(screen.getByPlaceholderText('e.g. Car Loan'), { target: { value: 'Car Loan' } });
-    fireEvent.change(screen.getByLabelText(/annual rate/i), { target: { value: '4.9' } });
-    fireEvent.change(screen.getByLabelText(/monthly installment/i), { target: { value: '250' } });
-    fireEvent.change(screen.getByLabelText(/total installments/i), { target: { value: '36' } });
-    fireEvent.change(screen.getByLabelText(/installments paid/i), { target: { value: '0' } });
-    fireEvent.click(screen.getByText('Add Loan'));
-    expect(setLoans).toHaveBeenCalledTimes(1);
-    expect(setLoans.mock.calls[0][0][0]).toMatchObject({
-      name: 'Car Loan', interestRate: 4.9, monthlyPayment: 250,
-      termMonths: 36, installmentsPaid: 0,
-    });
-    // 36 × €250 at 4.9% discounts to roughly €8.3k of principal.
-    expect(setLoans.mock.calls[0][0][0].balance).toBeCloseTo(8352, -2);
-  });
-
-  it('shows an empty state with no loans', () => {
     render(<Debts loans={[]} setLoans={() => {}} netWorthData={nw} />);
-    expect(screen.getByText(/No loans tracked yet/)).toBeTruthy();
+    expect(screen.getByTestId('debts-total-hero').textContent).toBe('€0');
+    expect(screen.getByText('All debts cleared')).toBeTruthy();
+  });
+
+  it('applies an extra payment inline and persists via setLoans and onSync', async () => {
+    const setLoans = vi.fn();
+    const onSync = vi.fn().mockResolvedValue(undefined);
+    render(<Debts loans={loans} setLoans={setLoans} netWorthData={nw} onSync={onSync} />);
+
+    const extraButtons = screen.getAllByRole('button', { name: /extra payment/i });
+    fireEvent.click(extraButtons[0]); // Dispo (highest rate, first in avalanche order)
+
+    // Invalid empty submit surfaces an error instead of failing silently
+    fireEvent.click(screen.getByRole('button', { name: /^pay$/i }));
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(setLoans).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByPlaceholderText('Amount'), { target: { value: '400' } });
+    fireEvent.click(screen.getByRole('button', { name: /^pay$/i }));
+
+    expect(setLoans).toHaveBeenCalledTimes(1);
+    const updated = setLoans.mock.calls[0][0] as Loan[];
+    const dispo = updated.find(l => l.id === 'l2')!;
+    expect(dispo.balance).toBe(800);
+    expect(onSync).toHaveBeenCalledWith({ loans: updated });
+  });
+
+  it('logs a monthly installment on a scheduled loan and updates paid percentage', () => {
+    const scheduledLoan: Loan = {
+      id: 's1',
+      name: 'Car Loan',
+      balance: 5000,
+      interestRate: 0,
+      monthlyPayment: 500,
+      termMonths: 10,
+      installmentsPaid: 4,
+    };
+    const Harness = () => {
+      const [list, setList] = React.useState<Loan[]>([scheduledLoan]);
+      return <Debts loans={list} setLoans={setList} netWorthData={nw} />;
+    };
+
+    render(<Harness />);
+    expect(document.body.textContent).toContain('40% PAID');
+    expect(document.body.textContent).toContain('€3,000');
+
+    fireEvent.click(screen.getByRole('button', { name: /log payment/i }));
+    expect(document.body.textContent).toContain('50% PAID');
+    expect(document.body.textContent).toContain('€2,500');
+  });
+
+  it('deletes a loan when its delete button is clicked', () => {
+    const setLoans = vi.fn();
+    render(<Debts loans={loans} setLoans={setLoans} netWorthData={nw} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Dispo' }));
+    expect(setLoans).toHaveBeenCalledWith([loans[0]]);
   });
 });
 
-const essentials: Expense[] = [
-  { id: 'e1', name: 'Rent', amount: 1500, category: ExpenseCategory.HOUSING, isRecurring: true, recurringFrequency: 'monthly', date: '2026-07-01', isEssential: true },
-  { id: 'e2', name: 'Home loans', amount: 745, category: ExpenseCategory.HOUSING, isRecurring: true, recurringFrequency: 'monthly', date: '2026-07-01', isEssential: true },
-];
-
-describe('Payoff simulator', () => {
-  const setup = () => {
-    render(<Debts loans={loans} setLoans={() => {}} netWorthData={nw} expenses={essentials} />);
-    fireEvent.change(screen.getByTestId('payoff-loan-select'), { target: { value: 'l1' } });
-  };
-
-  it('warns when a payoff would leave less than one month of essentials', () => {
-    setup();
-    fireEvent.change(screen.getByTestId('payoff-amount-input'), { target: { value: '36000' } });
-    // €38,000 − €36,000 = €2,000 < €2,245 essentials
-    expect(screen.getByText(/Leaves less than one month of essentials/)).toBeTruthy();
-    expect(document.body.textContent).toContain('€35,755'); // max safe payoff
-  });
-
-  it('shows savings and new runway for a buffer-safe payoff', () => {
-    setup();
-    fireEvent.change(screen.getByTestId('payoff-amount-input'), { target: { value: '33000' } });
-    expect(screen.queryByText(/Leaves less than one month/)).toBeNull();
-    expect(document.body.textContent).toContain('€206');    // interest saved / month
-    expect(document.body.textContent).toContain('€5,000');  // cash after payoff
-    expect(document.body.textContent).toContain('2.2 months'); // new runway
-  });
-});
-
-describe('Payoff simulator with an emergency fund reserved', () => {
-  // The fund is a carve-out of accumulatedSavings, so cash the simulator may
-  // spend is €38,000 − €3,000 = €35,000.
-  const fund: EmergencyFundState = { currentAmount: 3000, targetAmount: 10000 };
-
-  const setup = () => {
-    render(
-      <Debts
-        loans={loans} setLoans={() => {}} netWorthData={nw}
-        expenses={essentials} emergencyFund={fund}
-      />
-    );
-    fireEvent.change(screen.getByTestId('payoff-loan-select'), { target: { value: 'l1' } });
-  };
-
-  it('shows liquid cash net of the fund, and says how much is reserved', () => {
-    setup();
-    expect(document.body.textContent).toContain('Liquid cash: €35,000');
-    expect(document.body.textContent).toContain('€3,000 reserved for the emergency fund');
-  });
-
-  it('warns on a payoff that is safe only if the fund is spent', () => {
-    setup();
-    // €33,000 clears the buffer against the full €38,000 (see above) but not
-    // against the €35,000 that is actually free: €2,000 < €2,245 essentials.
-    fireEvent.change(screen.getByTestId('payoff-amount-input'), { target: { value: '33000' } });
-    expect(screen.getByText(/Leaves less than one month of essentials/)).toBeTruthy();
-    expect(document.body.textContent).toContain('€32,755'); // max safe payoff, fund reserved
-  });
-
-  it('leaves the fund untouched in the cash-after figure', () => {
-    setup();
-    fireEvent.change(screen.getByTestId('payoff-amount-input'), { target: { value: '30000' } });
-    expect(screen.queryByText(/Leaves less than one month/)).toBeNull();
-    expect(document.body.textContent).toContain('€5,000'); // 35,000 − 30,000
-  });
-
-  it('reserves nothing when the fund is empty', () => {
-    render(
-      <Debts
-        loans={loans} setLoans={() => {}} netWorthData={nw}
-        expenses={essentials} emergencyFund={{ currentAmount: 0, targetAmount: 0 }}
-      />
-    );
-    expect(document.body.textContent).toContain('Liquid cash: €38,000');
-    expect(document.body.textContent).not.toContain('reserved for the emergency fund');
-  });
-
-  it('floors liquid cash at zero when the fund exceeds tracked cash', () => {
-    render(
-      <Debts
-        loans={loans} setLoans={() => {}} netWorthData={{ accumulatedSavings: 1000 } as NetWorthState}
-        expenses={essentials} emergencyFund={{ currentAmount: 4000, targetAmount: 10000 }}
-      />
-    );
-    expect(document.body.textContent).toContain('Liquid cash: €0');
-  });
-});
-
-describe('Adding a loan from its schedule', () => {
-  // "I want the loan to be calculated just with interest, timespan and monthly
-  // contribution without the balance as well. Right now I am unable to add loan."
-  // Both halves were the same defect: balance was mandatory, and every failed
-  // validation was a bare `return` with no message.
+describe('Adding a loan', () => {
   const Harness = () => {
-    const [loans, setLoans] = React.useState<Loan[]>([]);
+    const [list, setList] = React.useState<Loan[]>([]);
     return (
       <Debts
-        loans={loans}
-        setLoans={setLoans}
+        loans={list}
+        setLoans={setList}
         netWorthData={{ accumulatedSavings: 5000 } as NetWorthState}
-        expenses={[]}
       />
     );
   };
@@ -169,67 +112,75 @@ describe('Adding a loan from its schedule', () => {
     }
   };
 
-  it('adds a loan with no balance entered, deriving it from the schedule', async () => {
+  it('adds a loan from its schedule with live balance preview', async () => {
     const user = userEvent.setup();
     render(<Harness />);
 
-    await user.type(screen.getByPlaceholderText(/car loan/i), 'Car Loan');
+    await user.click(screen.getByRole('button', { name: /add loan/i }));
+    await user.type(screen.getByLabelText(/^name$/i), 'Car Loan');
     await fill(user, {
-      'annual rate': '5',
-      'monthly installment': '188.71',
-      'total installments': '60',
+      'apr': '5',
+      'monthly payment': '188.71',
+      'term': '60',
       'installments paid': '0',
     });
-    await user.click(screen.getByRole('button', { name: /add loan/i }));
 
-    // €10,000 principal, derived — never typed.
+    const preview = screen.getByText(/outstanding balance/i).closest('div')!;
+    expect(preview.textContent).toMatch(/€10,0\d\d/);
+
+    await user.click(screen.getByRole('button', { name: /save loan/i }));
     const row = await screen.findByTestId('loan-row');
-    expect(row).toHaveTextContent('Car Loan');
+    expect(row.textContent).toContain('Car Loan');
     expect(row.textContent).toMatch(/10,0\d\d/);
   });
 
-  it('shows the outstanding balance falling as installments are recorded', async () => {
+  it('adds a loan directly by balance', async () => {
     const user = userEvent.setup();
     render(<Harness />);
 
+    await user.click(screen.getByRole('button', { name: /add loan/i }));
+    await user.click(screen.getByRole('button', { name: /^balance$/i }));
+    await user.type(screen.getByLabelText(/^name$/i), 'Student Loan');
     await fill(user, {
-      'annual rate': '5',
-      'monthly installment': '188.71',
-      'total installments': '60',
-      'installments paid': '30',
+      'apr': '3.2',
+      'monthly payment': '200',
+      'balance': '8500',
     });
+    await user.click(screen.getByRole('button', { name: /save loan/i }));
 
-    // Roughly half repaid: well under the €10,000 original.
-    const preview = screen.getByText(/outstanding balance/i).closest('div')!;
-    expect(preview.textContent).toMatch(/€5,\d\d\d/);
+    const row = await screen.findByTestId('loan-row');
+    expect(row.textContent).toContain('Student Loan');
+    expect(row.textContent).toContain('€8,500');
   });
 
-  it('explains itself instead of doing nothing when a field is missing', async () => {
+  it('shows validation errors instead of failing silently', async () => {
     const user = userEvent.setup();
     render(<Harness />);
 
     await user.click(screen.getByRole('button', { name: /add loan/i }));
+    await user.click(screen.getByRole('button', { name: /save loan/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/name/i);
 
-    await user.type(screen.getByPlaceholderText(/car loan/i), 'Car Loan');
-    await user.click(screen.getByRole('button', { name: /add loan/i }));
+    await user.type(screen.getByLabelText(/^name$/i), 'Car Loan');
+    await user.click(screen.getByRole('button', { name: /save loan/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/interest rate/i);
   });
 
-  it('rejects paying more installments than the loan has', async () => {
+  it('rejects paying more installments than the loan term', async () => {
     const user = userEvent.setup();
     render(<Harness />);
 
-    await user.type(screen.getByPlaceholderText(/car loan/i), 'Car Loan');
+    await user.click(screen.getByRole('button', { name: /add loan/i }));
+    await user.type(screen.getByLabelText(/^name$/i), 'Car Loan');
     await fill(user, {
-      'annual rate': '5',
-      'monthly installment': '200',
-      'total installments': '12',
+      'apr': '5',
+      'monthly payment': '200',
+      'term': '12',
       'installments paid': '20',
     });
-    await user.click(screen.getByRole('button', { name: /add loan/i }));
+    await user.click(screen.getByRole('button', { name: /save loan/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/between 0 and 12/i);
-    expect(screen.queryByTestId('loan-row')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('loan-row')).toBeNull();
   });
 });

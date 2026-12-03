@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Expense, ExpenseCategory } from '../types';
 import {
   Card, EmptyState, Field, FormError, GhostButton, Input, ListRow, Pill,
@@ -323,135 +324,146 @@ const ReviewSheet: React.FC<{
     setSaving(false);
   };
 
-  return (
+  const content = (
     <>
       <div
         onClick={onCancel}
         aria-hidden="true"
-        className="fixed inset-0 bg-[rgba(13,14,18,0.6)] z-40"
+        className="fixed inset-0 bg-[rgba(11,11,12,0.25)] z-40 animate-scrim-in"
       />
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Review captured transaction"
-        className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[420px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-card z-50 bg-surface-container rounded-t-sheet px-4 pt-4 pb-6 app-sheet-safe shadow-[0_-8px_32px_rgba(0,0,0,0.4)] max-h-[85%] overflow-y-auto app-scroll flex flex-col gap-3"
+        className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[20px] z-50 bg-[#FAFAF9] border-t md:border border-[#EAEAE7] rounded-t-[20px] shadow-[0_-8px_32px_rgba(0,0,0,0.16)] max-h-[90dvh] flex flex-col overflow-hidden animate-sheet-in"
       >
-        <div className="w-9 h-1 rounded-full bg-outline-variant mx-auto md:hidden" aria-hidden="true" />
-
-        <div>
-          <SectionLabel>Review capture</SectionLabel>
-          <p className="mt-1 text-label text-secondary opacity-70">{relativeTime(item.postedAt)}</p>
+        <div className="flex-none px-5 pt-3 pb-3 flex flex-col gap-2 border-b border-[#EAEAE7]">
+          <div className="w-9 h-1 rounded-full bg-[#E4E4E0] mx-auto md:hidden" aria-hidden="true" />
+          <div>
+            <SectionLabel>Review capture</SectionLabel>
+            <p className="mt-1 text-label text-secondary opacity-70">{relativeTime(item.postedAt)}</p>
+          </div>
         </div>
 
-        {/* The raw notification, always. When the parser was unsure this is the
-            only trustworthy record of what the bank actually said. */}
-        <p className="text-label text-secondary p-3 rounded-field bg-surface-container-highest/30">
-          {item.body}
-        </p>
-
-        {flags.rejected && (
-          <p className="text-label text-negative">
-            This looks like a declined or refunded transaction (“{item.parse.kind === 'rejected' ? item.parse.marker : ''}”),
-            so it can’t be added as an expense. Dismiss it, or add it manually if that’s wrong.
+        <div className="flex-1 min-h-0 overflow-y-auto app-scroll px-5 py-4 flex flex-col gap-3">
+          {/* The raw notification, always. When the parser was unsure this is the
+              only trustworthy record of what the bank actually said. */}
+          <p className="font-mono text-[12px] text-[#71717A] p-3 rounded-[10px] bg-white border border-[#EAEAE7] whitespace-pre-wrap m-0">
+            {item.body}
           </p>
-        )}
 
-        {flags.suspicious && (
-          <p className="text-label text-negative">
-            This didn’t look like a normal transaction notification. Capture may need updating —
-            check the wording above.
-          </p>
-        )}
+          {flags.rejected && (
+            <p className="text-label text-negative">
+              This looks like a declined or refunded transaction (“{item.parse.kind === 'rejected' ? item.parse.marker : ''}”),
+              so it can’t be added as an expense. Dismiss it, or add it manually if that’s wrong.
+            </p>
+          )}
 
-        {flags.needsChecking && !flags.suspicious && (
-          <p className="text-label text-tertiary">
-            Unrecognised wording, so these fields were guessed. Check them before saving.
-          </p>
-        )}
+          {flags.suspicious && (
+            <p className="text-label text-negative">
+              This didn’t look like a normal transaction notification. Capture may need updating —
+              check the wording above.
+            </p>
+          )}
 
-        {flags.duplicate && item.possibleDuplicateOf && (
-          <p className="text-label text-tertiary">
-            Possible duplicate of {item.possibleDuplicateOf.merchant ?? 'a recent capture'} for
-            €{item.possibleDuplicateOf.amount?.toFixed(2)} at{' '}
-            {new Date(item.possibleDuplicateOf.postedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}.
-            Save it anyway if you really bought two.
-          </p>
-        )}
+          {flags.needsChecking && !flags.suspicious && (
+            <p className="text-label text-tertiary">
+              Unrecognised wording, so these fields were guessed. Check them before saving.
+            </p>
+          )}
 
-        {!flags.rejected && (
-          <>
-            <Input
-              type="number"
-              inputSize="hero"
-              prefix="€"
-              aria-label="Amount"
-              value={amountText}
-              onChange={e => setAmountText(e.target.value)}
-              placeholder="0.00"
-            />
+          {flags.duplicate && item.possibleDuplicateOf && (
+            <p className="text-label text-tertiary">
+              Possible duplicate of {item.possibleDuplicateOf.merchant ?? 'a recent capture'} for
+              €{item.possibleDuplicateOf.amount?.toFixed(2)} at{' '}
+              {new Date(item.possibleDuplicateOf.postedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}.
+              Save it anyway if you really bought two.
+            </p>
+          )}
 
-            <Field label="Category" htmlFor="capture-category">
-              <Select
-                id="capture-category"
-                value={category}
-                onChange={e => setCategory(e.target.value as ExpenseCategory)}
+          {!flags.rejected && (
+            <>
+              <Input
+                type="number"
+                inputSize="hero"
+                prefix="€"
+                aria-label="Amount"
+                value={amountText}
+                onChange={e => setAmountText(e.target.value)}
+                placeholder="0.00"
+              />
+
+              <Field label="Category" htmlFor="capture-category">
+                <Select
+                  id="capture-category"
+                  value={category}
+                  onChange={e => setCategory(e.target.value as ExpenseCategory)}
+                >
+                  {Object.values(ExpenseCategory).map(c => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </Select>
+              </Field>
+
+              <Field label="Description" htmlFor="capture-name">
+                <Input
+                  id="capture-name"
+                  type="text"
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  placeholder={guessing ? 'Looking up merchant…' : 'e.g. Weekly Groceries'}
+                />
+              </Field>
+
+              {guessing && (
+                <p className="text-label text-secondary opacity-70">Looking up “{merchant}”…</p>
+              )}
+              {guessFailed && (
+                <p className="text-label text-secondary opacity-70">
+                  Couldn’t look up “{merchant}” — fill it in yourself and it’ll be remembered.
+                </p>
+              )}
+
+              <Field label="Date" htmlFor="capture-date">
+                <Input
+                  id="capture-date"
+                  type="date"
+                  value={date}
+                  onChange={e => setDate(e.target.value)}
+                />
+              </Field>
+
+              <ToggleButton
+                on={isEssential}
+                onClick={() => setIsEssential(!isEssential)}
+                icon="verified"
+                accent="positive"
               >
-                {Object.values(ExpenseCategory).map(c => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </Select>
-            </Field>
+                {isEssential ? 'Essential' : 'Non-essential'}
+              </ToggleButton>
 
-            <Field label="Description" htmlFor="capture-name">
-              <Input
-                id="capture-name"
-                type="text"
-                value={name}
-                onChange={e => setName(e.target.value)}
-                placeholder={guessing ? 'Looking up merchant…' : 'e.g. Weekly Groceries'}
-              />
-            </Field>
+              <FormError>{error}</FormError>
+            </>
+          )}
+        </div>
 
-            {guessing && (
-              <p className="text-label text-secondary opacity-70">Looking up “{merchant}”…</p>
-            )}
-            {guessFailed && (
-              <p className="text-label text-secondary opacity-70">
-                Couldn’t look up “{merchant}” — fill it in yourself and it’ll be remembered.
-              </p>
-            )}
-
-            <Field label="Date" htmlFor="capture-date">
-              <Input
-                id="capture-date"
-                type="date"
-                value={date}
-                onChange={e => setDate(e.target.value)}
-              />
-            </Field>
-
-            <ToggleButton
-              on={isEssential}
-              onClick={() => setIsEssential(!isEssential)}
-              icon="verified"
-              accent="positive"
-            >
-              {isEssential ? 'Essential' : 'Non-essential'}
-            </ToggleButton>
-
-            <FormError>{error}</FormError>
-
+        <div
+          data-testid="sheet-actions"
+          className="flex-none border-t border-[#EAEAE7] bg-[#FAFAF9] px-5 pt-3 app-sheet-safe flex flex-col gap-2.5"
+        >
+          {!flags.rejected && (
             <PrimaryButton onClick={save} disabled={saving}>
               {saving ? 'Saving…' : 'Add expense'}
             </PrimaryButton>
-          </>
-        )}
-
-        <div className="grid grid-cols-2 gap-3">
-          <GhostButton onClick={onCancel}>Later</GhostButton>
-          <GhostButton onClick={onDismiss}>Dismiss</GhostButton>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <GhostButton onClick={onCancel}>Later</GhostButton>
+            <GhostButton onClick={onDismiss}>Dismiss</GhostButton>
+          </div>
         </div>
       </div>
     </>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };

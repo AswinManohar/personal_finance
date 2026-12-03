@@ -29,25 +29,27 @@ export const startNativeShell = async (handlers: NativeShellHandlers): Promise<(
   // The shell reserves the inset itself (see .app-header-safe), so the status
   // bar must not also push the WebView down or the header gets the space twice.
   await StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {});
-  await StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+  await StatusBar.setStyle({ style: Style.Light }).catch(() => {});
 
   // `native` resizes the WebView itself, which keeps the flex shell intact —
   // `body` would shrink the document and fight the 100dvh viewport.
   await Keyboard.setResizeMode({ mode: KeyboardResize.Native }).catch(() => {});
   await Keyboard.setAccessoryBarVisible({ isVisible: false }).catch(() => {});
 
-  // Hardware back. Capacitor's event is authoritative on Android; the History
-  // API fallback in App.tsx only ever worked because the WebView synthesises
-  // popstate, and it does not fire for the very last entry.
   const backHandle = await App.addListener('backButton', () => {
     if (!handlers.onBackButton()) App.exitApp();
   });
+  const resumeHandle = await App.addListener('appStateChange', ({ isActive }) => {
+    if (isActive) {
+      void StatusBar.setStyle({ style: Style.Light }).catch(() => {});
+    }
+  });
 
-  // Only now: hiding it earlier shows a blank frame while React mounts.
   await SplashScreen.hide().catch(() => {});
 
   return () => {
     void backHandle.remove();
+    void resumeHandle.remove();
     started = false;
   };
 };

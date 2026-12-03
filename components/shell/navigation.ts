@@ -18,26 +18,19 @@ export interface Destination {
   description: string;
 }
 
-/** Bottom bar, left to right. A sixth slot is "More". */
+/** Bottom bar, left to right (5 Cashflow Lite tabs). */
 export const PRIMARY_DESTINATIONS: Destination[] = [
-  {
-    id: 'savings',
-    label: 'Savings',
-    title: 'Savings Hub',
-    icon: 'savings',
-    description: 'Assets, emergency fund and outlook',
-  },
   {
     id: 'expenses',
     label: 'Expenses',
     title: 'Expenses',
     icon: 'receipt_long',
-    description: 'Log and review spending',
+    description: 'Spending, recurring bills and transactions',
   },
   {
     id: 'networth',
-    label: 'Net Worth',
-    title: 'Net Worth',
+    label: 'Net worth',
+    title: 'Net worth',
     icon: 'account_balance',
     description: 'Assets against liabilities',
   },
@@ -46,18 +39,63 @@ export const PRIMARY_DESTINATIONS: Destination[] = [
     label: 'Debts',
     title: 'Debts',
     icon: 'credit_card',
-    description: 'Payoff order and simulation',
+    description: 'Loans and payoff plan',
+  },
+  {
+    id: 'projection',
+    label: 'Projection',
+    title: 'Projection',
+    icon: 'trending_up',
+    description: 'Cash forecast and assumptions',
+  },
+  {
+    id: 'chat',
+    label: 'Chat',
+    title: 'Chat',
+    icon: 'lightbulb',
+    description: 'Ask anything about your money',
   },
 ];
 
 /**
- * Behind the More sheet.
- *
- * Portfolio and Stocks are not in the prototype — it hardcodes their totals.
- * They are kept because they are the only way to edit the holdings that feed
- * Total Assets and the Distribution Mix on the Savings Hub.
+ * Secondary utility screens, reachable from Settings / Account or sub-flows.
  */
 export const MORE_DESTINATIONS: Destination[] = [
+  {
+    id: 'data',
+    label: 'Data',
+    title: 'Data',
+    icon: 'database',
+    description: 'Sync, export and account',
+  },
+  {
+    id: 'stmt',
+    label: 'Statements',
+    title: 'Statement Review',
+    icon: 'document_scanner',
+    description: 'Upload a bank statement for review',
+  },
+  {
+    id: 'portfolio',
+    label: 'Portfolio',
+    title: 'Portfolio',
+    icon: 'pie_chart',
+    description: 'Mutual funds and holdings',
+  },
+  {
+    id: 'stocks',
+    label: 'Stocks',
+    title: 'Stocks',
+    icon: 'candlestick_chart',
+    description: 'Individual equity positions',
+  },
+  {
+    id: 'savings',
+    label: 'Savings',
+    title: 'Savings Hub',
+    icon: 'savings',
+    description: 'Assets, emergency fund and outlook',
+  },
   {
     id: 'fire',
     label: 'FIRE',
@@ -78,34 +116,6 @@ export const MORE_DESTINATIONS: Destination[] = [
     title: 'Calculator',
     icon: 'calculate',
     description: 'Compound growth projections',
-  },
-  {
-    id: 'stmt',
-    label: 'Statements',
-    title: 'Statement Review',
-    icon: 'document_scanner',
-    description: 'Upload a bank statement for review',
-  },
-  {
-    id: 'portfolio',
-    label: 'Portfolio',
-    title: 'Portfolio',
-    icon: 'pie_chart',
-    description: 'Mutual funds and holdings',
-  },
-  {
-    id: 'stocks',
-    label: 'Stocks',
-    title: 'Stocks',
-    icon: 'trending_up',
-    description: 'Individual equity positions',
-  },
-  {
-    id: 'data',
-    label: 'Data',
-    title: 'Data',
-    icon: 'database',
-    description: 'Sync, export and account',
   },
 ];
 

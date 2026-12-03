@@ -48,7 +48,7 @@ async def review_statement(
     user_id: str = Depends(get_current_user_id),
     llm=Depends(get_openai_client),
 ):
-    pdf_bytes = await file.read()
+    pdf_bytes = await file.read(MAX_PDF_BYTES + 1)
     if len(pdf_bytes) > MAX_PDF_BYTES:
         raise HTTPException(status_code=413, detail={
             "code": "PDF_UNREADABLE", "message": "PDF larger than 10 MB"})

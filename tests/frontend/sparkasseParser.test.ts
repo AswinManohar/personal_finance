@@ -66,8 +66,17 @@ describe('envelope gate', () => {
 
   it('matches the sender inside a display-name form', () => {
     expect(
-      parseKontoweckerEmail('Kontowecker <noreply@kontowecker.de>', SUBJECT_ONE, REAL),
+      parseKontoweckerEmail('Sparkasse Kontowecker <noreply@kontowecker.de>', SUBJECT_ONE, REAL),
     ).not.toBeNull();
+  });
+
+  it('rejects a spoofed display name carrying the real address alongside an attacker addr-spec', () => {
+    expect(
+      parseKontoweckerEmail('noreply@kontowecker.de <attacker@evil.com>', SUBJECT_ONE, REAL),
+    ).toBeNull();
+    expect(
+      parseKontoweckerEmail('"<noreply@kontowecker.de>" <attacker@evil.com>', SUBJECT_ONE, REAL),
+    ).toBeNull();
   });
 
   it('rejects other Kontowecker mail, such as a balance alert', () => {

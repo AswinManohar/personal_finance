@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-
 import { signInWithGoogle } from '../services/auth';
 
 interface LoginProps {
@@ -10,8 +9,6 @@ export const Login: React.FC<LoginProps> = ({ onGuestEnter }) => {
   const [authError, setAuthError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Surface failures. This used to discard the result, so a misconfigured
-  // build or OAuth client made the button look dead — "nothing happens".
   const handleGoogle = async () => {
     setBusy(true);
     setAuthError(null);
@@ -24,34 +21,38 @@ export const Login: React.FC<LoginProps> = ({ onGuestEnter }) => {
   };
 
   return (
-    <div className="app-shell md:min-h-screen bg-background flex items-center justify-center relative overflow-hidden">
-      {/* Gradient rather than a blurred circle — see the note in App.tsx. */}
-      <div
-        className="absolute inset-0 pointer-events-none"
-        aria-hidden="true"
-        style={{
-          background:
-            'radial-gradient(50% 40% at 50% 50%, rgba(193,193,255,0.07), transparent 70%)',
-        }}
-      />
-
-      <div className="relative z-10 w-full max-w-sm px-6">
+    <div className="app-shell min-h-screen bg-[#FAFAF9] md:bg-[#EFEFEC] flex items-center justify-center px-5 py-10">
+      <div className="w-full max-w-[380px] bg-[#FAFAF9] md:border md:border-[#E4E4E0] md:rounded-[20px] md:p-8 md:shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
         <div className="mb-10">
-          <p className="text-num-sm font-extrabold tracking-[.18em] uppercase">Cashflow</p>
-          <h1 className="mt-2 text-num font-bold">Your money, clearly.</h1>
-          <p className="mt-2 text-body text-secondary">
-            Private, secure finance tracking — no email required.
+          <div className="flex items-center gap-2 mb-8">
+            <div
+              className="w-5 h-5 rounded-[6px] bg-[#0B0B0C] flex items-center justify-center"
+              aria-hidden="true"
+            >
+              <div className="w-2 h-2 rounded-full bg-[#FAFAF9]" />
+            </div>
+            <span className="text-[15px] font-semibold tracking-[-0.02em] text-[#0B0B0C]">
+              Cashflow
+            </span>
+          </div>
+          <h1 className="text-[32px] font-medium tracking-[-0.035em] leading-[1.12] text-[#0B0B0C]">
+            Your money, clearly.
+          </h1>
+          <p className="mt-2.5 text-[14px] leading-[1.5] text-[#71717A]">
+            Private household finance tracking synced across your devices.
           </p>
         </div>
 
         <div className="flex flex-col gap-3">
           <button
+            type="button"
             onClick={handleGoogle}
             disabled={busy}
-            className="w-full h-12 px-4 flex items-center gap-3 rounded-field border border-outline-variant/20
-              bg-transparent text-on-surface text-body font-medium hover:bg-surface-container-low transition-colors"
+            className="w-full h-12 px-4 flex items-center justify-center gap-3 rounded-[12px] border border-[#E4E4E0]
+              bg-white text-[#0B0B0C] text-[14px] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.04)]
+              hover:bg-[#F5F5F3] transition-colors cursor-pointer disabled:opacity-50"
           >
-            <svg className="w-5 h-5 flex-none" viewBox="0 0 24 24" aria-hidden="true">
+            <svg className="w-[18px] h-[18px] flex-none" viewBox="0 0 24 24" aria-hidden="true">
               <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
               <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
               <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.26.81-.58z" />
@@ -61,21 +62,23 @@ export const Login: React.FC<LoginProps> = ({ onGuestEnter }) => {
           </button>
 
           {authError && (
-            <p role="alert" className="text-label font-semibold text-negative break-words">
+            <p role="alert" className="text-[12px] font-medium text-[#DC2626] break-words">
               {authError}
             </p>
           )}
 
           <div className="flex items-center gap-3 py-1">
-            <span className="flex-1 h-px bg-outline-variant/20" />
-            <span className="text-label font-bold tracking-[.08em] uppercase text-secondary">or</span>
-            <span className="flex-1 h-px bg-outline-variant/20" />
+            <span className="flex-1 h-px bg-[#EAEAE7]" />
+            <span className="text-[11px] font-medium tracking-[0.06em] uppercase text-[#A1A1AA]">
+              or
+            </span>
+            <span className="flex-1 h-px bg-[#EAEAE7]" />
           </div>
 
           <button
+            type="button"
             onClick={onGuestEnter}
-            className="w-full min-h-11 text-body text-secondary hover:text-on-surface hover:underline
-              underline-offset-2 transition-colors"
+            className="w-full min-h-11 border-0 bg-transparent text-[13px] text-[#71717A] hover:text-[#0B0B0C] hover:underline underline-offset-2 transition-colors cursor-pointer"
           >
             Continue as Guest (local only)
           </button>

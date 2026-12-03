@@ -1,16 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { ExpenseOwner } from '../../types';
 
 const gmailFetch = vi.fn();
+const isAuthorized = vi.fn(async (owner: ExpenseOwner = 'me') => owner === 'me');
 vi.mock('../../services/gmailAuth', () => ({
-  gmailFetch: (path: string) => gmailFetch(path),
-  isAuthorized: async () => true,
+  gmailFetch: (path: string, owner?: ExpenseOwner) => gmailFetch(path, owner),
+  isAuthorized: (owner?: ExpenseOwner) => isAuthorized(owner),
 }));
 
 import {
   pollSparkasse,
+  pollSparkasseForOwner,
   readSparkassePending,
   resolveSparkasseItem,
   readSparkasseStatus,
+  readSparkasseOwnerStatus,
 } from '../../services/sparkasseCapture';
 
 /**
@@ -70,6 +74,7 @@ const respondWith = (messages: any[]) => {
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
+  isAuthorized.mockImplementation(async (owner: ExpenseOwner = 'me') => owner === 'me');
 });
 
 describe('pollSparkasse', () => {
@@ -216,5 +221,61 @@ describe('pollSparkasse', () => {
     } finally {
       setItemSpy.mockRestore();
     }
+  });
+
+  it('polls partner mailbox into sparkasse.pending tagged with owner=partner and isolated cursor state', async () => {
+    respondWith([
+      message('pm1', ['REWE: -34,50 EUR'], 'Ihr Umsatzwecker: 1 neuer Umsatz', '1786027523000'),
+    ]);
+
+    const pending = await pollSparkasseForOwner('partner');
+
+    expect(pending).toHaveLength(1);
+    expect(pending[0].key).toBe('gmail:partner:pm1#0');
+    expect(pending[0].owner).toBe('partner');
+    expect(pending[0].line.amount).toBe(34.5);
+
+    expect(localStorage.getItem('sparkasse.partner.seen')).toContain('pm1');
+    expect(localStorage.getItem('sparkasse.partner.watermark')).toBe('1786027523000');
+    expect(localStorage.getItem('sparkasse.seen')).toBeNull();
+    expect(localStorage.getItem('sparkasse.watermark')).toBeNull();
+
+    expect(readSparkasseOwnerStatus('partner').pending).toBe(1);
+    expect(readSparkasseOwnerStatus('partner').lastPolledAt).toBeGreaterThan(0);
+    expect(readSparkasseStatus().pending).toBe(0);
+    expect(readSparkasseStatus().lastPolledAt).toBe(0);
+  });
+
+  it('polls both me and partner mailboxes when both are authorized', async () => {
+    isAuthorized.mockResolvedValue(true);
+
+    const meMessages = [
+      message('m1', ['EDEKA: -20,00 EUR'], 'Ihr Umsatzwecker: 1 neuer Umsatz', '1786027523000'),
+    ];
+    const partnerMessages = [
+      message('m1', ['DM DROGERIE: -15,90 EUR'], 'Ihr Umsatzwecker: 1 neuer Umsatz', '1786027999000'),
+    ];
+
+    gmailFetch.mockImplementation(async (path: string, owner?: ExpenseOwner) => {
+      const list = owner === 'partner' ? partnerMessages : meMessages;
+      if (path.startsWith('/messages?')) {
+        return { ok: true, json: async () => ({ messages: list.map(m => ({ id: m.id })) }) };
+      }
+      const id = path.split('/messages/')[1]?.split('?')[0];
+      const found = list.find(m => m.id === id);
+      return found
+        ? { ok: true, json: async () => found }
+        : { ok: false, status: 404, json: async () => ({}) };
+    });
+
+    const pending = await pollSparkasse();
+
+    expect(pending).toHaveLength(2);
+    expect(pending.map(p => ({ key: p.key, owner: p.owner }))).toEqual([
+      { key: 'gmail:partner:m1#0', owner: 'partner' },
+      { key: 'gmail:m1#0', owner: 'me' },
+    ]);
+    expect(readSparkasseOwnerStatus('me').pending).toBe(1);
+    expect(readSparkasseOwnerStatus('partner').pending).toBe(1);
   });
 });

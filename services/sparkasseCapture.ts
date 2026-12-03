@@ -1,3 +1,4 @@
+import type { ExpenseOwner } from '../types';
 import { extractPlainBody, decodeRfc2047, type MimePart } from '../utils/mimeDecode';
 import {
   parseKontoweckerEmail,
@@ -6,7 +7,7 @@ import {
   type SparkasseLine,
 } from '../utils/sparkasseEmail';
 import { admitCapture, type HandledRecord } from '../utils/advanziaQueue';
-import { gmailFetch } from './gmailAuth';
+import { gmailFetch, isAuthorized } from './gmailAuth';
 
 /**
  * The Gmail half of Sparkasse capture.
@@ -28,15 +29,25 @@ import { gmailFetch } from './gmailAuth';
  * handled records at 200 — fine for one-notification-one-expense, far too few
  * once a single email contributes several lines.
  *
+ * Supports both household Gmail accounts (`me` and `partner`) with isolated
+ * watermarks, seen-sets, and status records while feeding one shared pending
+ * inbox tagged by `owner`.
+ *
  * Like the Advanzia inbox, everything here is localStorage: only *confirmed*
  * expenses reach Supabase.
  */
 
 const PENDING_KEY = 'sparkasse.pending';
 const HANDLED_KEY = 'sparkasse.handled';
-const WATERMARK_KEY = 'sparkasse.watermark';
-const SEEN_KEY = 'sparkasse.seen';
-const STATUS_KEY = 'sparkasse.status';
+
+const watermarkKeyFor = (owner: ExpenseOwner): string =>
+  owner === 'partner' ? 'sparkasse.partner.watermark' : 'sparkasse.watermark';
+
+const seenKeyFor = (owner: ExpenseOwner): string =>
+  owner === 'partner' ? 'sparkasse.partner.seen' : 'sparkasse.seen';
+
+const statusKeyFor = (owner: ExpenseOwner): string =>
+  owner === 'partner' ? 'sparkasse.partner.status' : 'sparkasse.status';
 
 /** Mail is delivered late and out of order; re-read this far behind. */
 const OVERLAP_MS = 3 * 24 * 60 * 60 * 1000;
@@ -50,6 +61,7 @@ export interface SparkasseItem {
   line: SparkasseLine;
   postedAt: number;
   possibleDuplicateOf: HandledRecord | null;
+  owner?: ExpenseOwner;
 }
 
 export interface SparkasseStatus {
@@ -90,56 +102,61 @@ const write = (key: string, value: unknown): boolean => {
 
 export const readSparkassePending = (): SparkasseItem[] => read<SparkasseItem[]>(PENDING_KEY, []);
 const readHandled = (): HandledRecord[] => read<HandledRecord[]>(HANDLED_KEY, []);
-const readSeen = (): string[] => read<string[]>(SEEN_KEY, []);
+const readSeen = (owner: ExpenseOwner): string[] => read<string[]>(seenKeyFor(owner), []);
 
-export const readSparkasseStatus = (): SparkasseStatus => ({
+export const readSparkasseOwnerStatus = (owner: ExpenseOwner): SparkasseStatus => ({
   authorized: false,
   lastPolledAt: 0,
   lastCaptureAt: 0,
   lastSuspiciousAt: 0,
   lastPollFailedAt: 0,
-  ...read<Partial<SparkasseStatus>>(STATUS_KEY, {}),
-  pending: readSparkassePending().length,
+  ...read<Partial<SparkasseStatus>>(statusKeyFor(owner), {}),
+  pending: readSparkassePending().filter(item => (item.owner ?? 'me') === owner).length,
 });
 
-const patchStatus = (patch: Partial<SparkasseStatus>): void => {
-  write(STATUS_KEY, { ...read<Partial<SparkasseStatus>>(STATUS_KEY, {}), ...patch });
+export const readSparkasseStatus = (): SparkasseStatus => readSparkasseOwnerStatus('me');
+
+const patchStatus = (owner: ExpenseOwner, patch: Partial<SparkasseStatus>): void => {
+  const key = statusKeyFor(owner);
+  write(key, { ...read<Partial<SparkasseStatus>>(key, {}), ...patch });
 };
 
 const headerOf = (payload: MimePart, name: string): string =>
   payload.headers?.find(h => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
 
 /**
- * Reads new Kontowecker mail into the pending inbox.
+ * Reads new Kontowecker mail for a single owner into the shared pending inbox.
  *
  * Always returns the current inbox, even on failure, so callers can render
  * unconditionally. A poll that cannot reach Gmail is not an empty inbox.
  */
-export const pollSparkasse = async (): Promise<SparkasseItem[]> => {
-  const watermark = read<number>(WATERMARK_KEY, 0);
+export const pollSparkasseForOwner = async (owner: ExpenseOwner): Promise<SparkasseItem[]> => {
+  const watermarkKey = watermarkKeyFor(owner);
+  const seenKey = seenKeyFor(owner);
+  const watermark = read<number>(watermarkKey, 0);
   // Gmail's `after:` takes seconds. Reach behind the watermark deliberately.
   const afterSeconds = Math.floor(Math.max(0, watermark - OVERLAP_MS) / 1000);
   const query = encodeURIComponent(
     `from:${KONTOWECKER_SENDER}${afterSeconds > 0 ? ` after:${afterSeconds}` : ''}`,
   );
 
-  const listResponse = await gmailFetch(`/messages?q=${query}&maxResults=50`);
+  const listResponse = await gmailFetch(`/messages?q=${query}&maxResults=50`, owner);
   if (!listResponse?.ok) {
     // No authorization, no network, or Gmail refusing us. Recorded because the
     // inbox is empty either way and only this tells the two apart.
-    patchStatus({ lastPollFailedAt: Date.now() });
+    patchStatus(owner, { lastPollFailedAt: Date.now() });
     return readSparkassePending();
   }
 
   const list = await listResponse.json().catch(() => null);
   const ids: string[] = (list?.messages ?? []).map((m: { id: string }) => m.id);
 
-  patchStatus({ lastPolledAt: Date.now(), lastPollFailedAt: 0 });
+  patchStatus(owner, { lastPolledAt: Date.now(), lastPollFailedAt: 0 });
   if (ids.length === 0) return readSparkassePending();
 
   const pending = readSparkassePending();
   const handled = readHandled();
-  const seen = new Set(readSeen());
+  const seen = new Set(readSeen(owner));
   let newestSeen = watermark;
   let captured = false;
   let suspicious = false;
@@ -147,7 +164,7 @@ export const pollSparkasse = async (): Promise<SparkasseItem[]> => {
   for (const id of ids) {
     if (seen.has(id)) continue;
 
-    const response = await gmailFetch(`/messages/${id}?format=full`);
+    const response = await gmailFetch(`/messages/${id}?format=full`, owner);
     if (!response?.ok) continue;
 
     const message = await response.json().catch(() => null);
@@ -181,7 +198,7 @@ export const pollSparkasse = async (): Promise<SparkasseItem[]> => {
     }
 
     lines.forEach((line, index) => {
-      const key = `gmail:${id}#${index}`;
+      const key = owner === 'partner' ? `gmail:partner:${id}#${index}` : `gmail:${id}#${index}`;
       const decision = admitCapture(
         { key, amount: line.amount, merchant: line.counterparty, postedAt },
         pending,
@@ -195,6 +212,7 @@ export const pollSparkasse = async (): Promise<SparkasseItem[]> => {
         line,
         postedAt,
         possibleDuplicateOf: decision.possibleDuplicateOf,
+        owner,
       });
       captured = true;
     });
@@ -207,14 +225,39 @@ export const pollSparkasse = async (): Promise<SparkasseItem[]> => {
   // nothing holds them — they would never be fetched again. Losing a poll is
   // recoverable; losing a transaction is not.
   if (write(PENDING_KEY, pending)) {
-    write(SEEN_KEY, [...seen].slice(-SEEN_LIMIT));
-    write(WATERMARK_KEY, newestSeen);
-    patchStatus({
+    write(seenKey, [...seen].slice(-SEEN_LIMIT));
+    write(watermarkKey, newestSeen);
+    patchStatus(owner, {
       ...(captured ? { lastCaptureAt: Date.now() } : {}),
       ...(suspicious ? { lastSuspiciousAt: Date.now() } : {}),
     });
   }
 
+  return pending;
+};
+
+/**
+ * Reads new Kontowecker mail into the pending inbox.
+ *
+ * When `owner` is specified, polls that owner's mailbox. When omitted, polls
+ * `'me'` and also `'partner'` whenever partner Gmail is authorized.
+ */
+export const pollSparkasse = async (owner?: ExpenseOwner): Promise<SparkasseItem[]> => {
+  if (owner) return pollSparkasseForOwner(owner);
+
+  const [meAuthorized, partnerAuthorized] = await Promise.all([
+    isAuthorized('me'),
+    isAuthorized('partner'),
+  ]);
+
+  if (!meAuthorized && partnerAuthorized) {
+    return pollSparkasseForOwner('partner');
+  }
+
+  let pending = await pollSparkasseForOwner('me');
+  if (partnerAuthorized) {
+    pending = await pollSparkasseForOwner('partner');
+  }
   return pending;
 };
 

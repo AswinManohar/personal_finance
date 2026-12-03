@@ -25,6 +25,25 @@ dist-ssr
 
 # Environment variables
 .env
+.env.*
+!.env.example
+
+# Secrets, keys, and signing materials
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.pem
+*.key
+google-services.json
+service-account*.json
+credentials.json
+
+# Local databases & tool overrides
+*.db
+*.sqlite
+*.sqlite3
+.claude/settings.local.json
 
 # Logfire project credentials — contains a write token, must never be committed.
 .logfire/

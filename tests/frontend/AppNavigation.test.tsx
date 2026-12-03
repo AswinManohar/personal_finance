@@ -4,22 +4,25 @@ import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 /**
- * Shell-level tests: the bottom bar, the More sheet, and the destinations that
- * only exist once those two work.
- *
- * These render the real App rather than a harness, because the thing under test
- * *is* the wiring — which screen a nav press reaches, and whether an import made
- * on one screen shows up on another.
+ * Shell-level tests: the 5-tab Cashflow Lite bottom bar, the header Settings &
+ * Tools sheet, and the destinations wired through the shell.
  */
 
 const { importedExpense, report } = vi.hoisted(() => {
   const importedExpense = {
-    id: 'e-imported', name: 'Lieferando', amount: 28.9, category: 'Food',
-    isRecurring: false, date: '2026-06-05',
+    id: 'e-imported',
+    name: 'Lieferando',
+    amount: 28.9,
+    category: 'Food',
+    isRecurring: false,
+    date: '2026-06-05',
   };
   const tx = {
-    date: '2026-06-05', description: 'Lieferando', amount: 28.9,
-    category: 'Food', direction: 'debit' as const,
+    date: '2026-06-05',
+    description: 'Lieferando',
+    amount: 28.9,
+    category: 'Food',
+    direction: 'debit' as const,
   };
   return {
     importedExpense,
@@ -36,6 +39,19 @@ const { importedExpense, report } = vi.hoisted(() => {
 vi.mock('../../services/statementReview', () => ({
   reviewStatement: vi.fn().mockResolvedValue(report),
   importTransaction: vi.fn().mockResolvedValue(importedExpense),
+}));
+
+vi.mock('../../services/chatService', () => ({
+  fetchChatStatus: vi.fn().mockResolvedValue({
+    configured: true,
+    model: 'gpt-5.1',
+    expense_count: 5,
+    me_expense_count: 3,
+    partner_expense_count: 2,
+    pending_captures_count: 0,
+    connected_owners: ['me', 'partner'],
+  }),
+  askFinanceChat: vi.fn(),
 }));
 
 const { pushToCloud, pullFromCloud } = vi.hoisted(() => ({
@@ -57,8 +73,6 @@ vi.mock('../../services/supabaseService', () => ({
   revokeIntegrationToken: vi.fn(),
   supabase: {
     auth: {
-      // A real session is now the only way past Login — the Sync ID text box is
-      // gone, because it wrote straight into user_key with no auth.uid() behind it.
       getSession: vi.fn().mockResolvedValue({
         data: { session: { user: { id: 'user-1', user_metadata: { email: 'a@example.com' } } } },
       }),
@@ -80,62 +94,73 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-/**
- * Renders and waits for the session check to resolve. App now gates the first
- * render on getSession() so a cold start does not flash the login screen, which
- * means the shell is not present synchronously.
- */
 const renderApp = async () => {
   render(<App />);
   await screen.findByRole('navigation', { name: 'Primary' });
 };
 
 const bottomNav = () => screen.getByRole('navigation', { name: 'Primary' });
-const moreSheet = () => screen.getByRole('dialog', { name: /more destinations/i });
+const settingsButton = () => screen.getByRole('button', { name: /settings and tools/i });
+const moreSheet = () => screen.getByRole('dialog', { name: /settings and tools/i });
 
 describe('Bottom navigation', () => {
-  it('offers four destinations plus More', async () => {
+  it('offers the five Cashflow Lite primary tabs and defaults to Expenses', async () => {
     await renderApp();
     const nav = within(bottomNav());
     expect(nav.getAllByRole('button')).toHaveLength(5);
-    // Queried by accessible name, which is what proves the decorative icon
-    // ligatures ("receipt_long") stay out of the label.
-    for (const name of ['Savings', 'Expenses', 'Net Worth', 'Debts', 'More']) {
+    for (const name of ['Expenses', 'Net worth', 'Debts', 'Projection', 'Chat']) {
       expect(nav.getByRole('button', { name })).toBeInTheDocument();
     }
+    expect(nav.getByRole('button', { name: 'Expenses' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('switches screens and marks the current one', async () => {
+  it('switches screens across Debts, Projection, and Chat', async () => {
     const user = userEvent.setup();
     await renderApp();
 
     await user.click(within(bottomNav()).getByRole('button', { name: /debts/i }));
-
-    expect(await screen.findByText('Payoff Order (Avalanche)')).toBeInTheDocument();
+    expect(await screen.findByText('Total debt')).toBeInTheDocument();
     expect(within(bottomNav()).getByRole('button', { name: /debts/i })).toHaveAttribute(
       'aria-current',
-      'page'
+      'page',
     );
+
+    await user.click(within(bottomNav()).getByRole('button', { name: /projection/i }));
+    expect(await screen.findByText(/Projected cash in 2 years/i)).toBeInTheDocument();
+
+    await user.click(within(bottomNav()).getByRole('button', { name: /chat/i }));
+    expect(await screen.findByText('Ask anything about your money.')).toBeInTheDocument();
   });
 });
 
-describe('More sheet', () => {
-  it('is closed until More is pressed', async () => {
+describe('Settings & Tools sheet', () => {
+  it('is closed until the header Settings button is pressed', async () => {
     const user = userEvent.setup();
     await renderApp();
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await user.click(within(bottomNav()).getByRole('button', { name: /more/i }));
+    await user.click(settingsButton());
     expect(moreSheet()).toBeInTheDocument();
   });
 
-  it('lists every destination that is not in the bottom bar', async () => {
+  it('lists secondary utility destinations', async () => {
     const user = userEvent.setup();
     await renderApp();
-    await user.click(within(bottomNav()).getByRole('button', { name: /more/i }));
+    await user.click(settingsButton());
 
-    for (const label of ['FIRE', 'Goals', 'Calculator', 'Statements', 'Portfolio', 'Stocks', 'Data']) {
-      expect(within(moreSheet()).getByRole('button', { name: new RegExp(label, 'i') })).toBeInTheDocument();
+    for (const label of [
+      'Data & Gmail Sync',
+      'Statement Review',
+      'Portfolio',
+      'Stocks',
+      'Savings Hub',
+      'FIRE',
+      'Goals',
+      'Calculator',
+    ]) {
+      expect(
+        within(moreSheet()).getByRole('button', { name: new RegExp(label, 'i') }),
+      ).toBeInTheDocument();
     }
   });
 
@@ -143,25 +168,22 @@ describe('More sheet', () => {
     const user = userEvent.setup();
     await renderApp();
 
-    await user.click(within(bottomNav()).getByRole('button', { name: /more/i }));
+    await user.click(settingsButton());
     await user.click(within(moreSheet()).getByRole('button', { name: /^FIRE/i }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByText('FIRE Calculator')).toBeInTheDocument();
   });
 
-  it('keeps More highlighted while a screen behind it is open', async () => {
+  it('marks the header Settings button active while a secondary screen is open', async () => {
     const user = userEvent.setup();
     await renderApp();
 
-    await user.click(within(bottomNav()).getByRole('button', { name: /more/i }));
+    await user.click(settingsButton());
     await user.click(within(moreSheet()).getByRole('button', { name: /^Goals/i }));
 
     await waitFor(() =>
-      expect(within(bottomNav()).getByRole('button', { name: /more/i })).toHaveAttribute(
-        'aria-current',
-        'page'
-      )
+      expect(settingsButton()).toHaveAttribute('aria-current', 'page'),
     );
   });
 
@@ -169,13 +191,13 @@ describe('More sheet', () => {
     const user = userEvent.setup();
     await renderApp();
 
-    await user.click(within(bottomNav()).getByRole('button', { name: /more/i }));
+    await user.click(settingsButton());
     await user.keyboard('{Escape}');
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(within(bottomNav()).getByRole('button', { name: /savings/i })).toHaveAttribute(
+    expect(within(bottomNav()).getByRole('button', { name: /expenses/i })).toHaveAttribute(
       'aria-current',
-      'page'
+      'page',
     );
   });
 
@@ -183,10 +205,7 @@ describe('More sheet', () => {
     const user = userEvent.setup();
     await renderApp();
 
-    await user.click(within(bottomNav()).getByRole('button', { name: /more/i }));
-    // By test id, not by class: the scrim is aria-hidden and therefore invisible
-    // to role queries, and a class-based selector picked up the shell's
-    // decorative overlay the moment that also became an aria-hidden inset-0 div.
+    await user.click(settingsButton());
     await user.click(screen.getByTestId('more-sheet-scrim'));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -194,44 +213,48 @@ describe('More sheet', () => {
 });
 
 describe('Statement import', () => {
-  // Moved here from Expenses.test.tsx: Statement Review is its own destination
-  // now, so the import crosses a screen boundary and can only be exercised
-  // through the shell.
   it('an imported transaction reaches the Expenses screen and is pushed', async () => {
     const user = userEvent.setup();
     await renderApp();
 
-    await user.click(within(bottomNav()).getByRole('button', { name: /more/i }));
-    await user.click(within(moreSheet()).getByRole('button', { name: /^Statements/i }));
+    await user.click(settingsButton());
+    await user.click(within(moreSheet()).getByRole('button', { name: /^Statement Review/i }));
 
     const file = new File([new Uint8Array([1])], 'stmt.pdf', { type: 'application/pdf' });
     await user.upload(await screen.findByLabelText(/statement pdf/i), file);
     await user.click(screen.getByRole('button', { name: /review statement/i }));
     await user.click(await screen.findByRole('button', { name: /add to expenses/i }));
 
-    // The push carries the appended expense, so the row is not merely local.
     await waitFor(() =>
       expect(pushToCloud).toHaveBeenCalledWith(
         'user-1',
-        expect.objectContaining({ expenses: expect.arrayContaining([importedExpense]) })
-      )
+        expect.objectContaining({ expenses: expect.arrayContaining([importedExpense]) }),
+      ),
     );
 
     await user.click(within(bottomNav()).getByRole('button', { name: /expenses/i }));
+    await user.click(
+      within(screen.getByRole('group', { name: /time span/i })).getByRole('button', { name: 'All' }),
+    );
     expect(await screen.findByText('Lieferando')).toBeInTheDocument();
   });
 });
 
 describe('Automatic sync', () => {
-  // "automatically upload to cloud, dont need to manual push button" — after a
-  // pull, anything that exists only on this device is pushed back up without a
-  // human involved. This is what reconciles a backlog created while sync was
-  // broken (the is_essential outage) or while offline.
   it('pushes local-only expenses back up after the login pull', async () => {
-    window.localStorage.setItem('expenses', JSON.stringify([{
-      id: 'local-only', name: 'Added while sync was broken', amount: 12,
-      category: 'Food', isRecurring: false, date: '2026-07-30',
-    }]));
+    window.localStorage.setItem(
+      'expenses',
+      JSON.stringify([
+        {
+          id: 'local-only',
+          name: 'Added while sync was broken',
+          amount: 12,
+          category: 'Food',
+          isRecurring: false,
+          date: '2026-07-30',
+        },
+      ]),
+    );
 
     await renderApp();
 
@@ -242,24 +265,33 @@ describe('Automatic sync', () => {
           expenses: expect.arrayContaining([
             expect.objectContaining({ id: 'local-only' }),
           ]),
-        })
-      )
+        }),
+      ),
     );
   });
 });
 
 describe('Cloud is the source of truth', () => {
-  // "I want all data and data visualization to be pulled from cloud and I don't
-  // want local data. So when I cleared recent expense cache, all the data viz
-  // disappeared." localStorage is a cache of the last pull, never a source —
-  // rendering it before the cloud answers is what made an empty cache look
-  // like total data loss.
   it('does not render cached figures before the cloud has answered', async () => {
-    window.localStorage.setItem('expenses', JSON.stringify([
-      { id: 'cached', name: 'Stale cached row', amount: 999, category: 'Food', isRecurring: false, date: '2026-07-01' },
-    ]));
+    window.localStorage.setItem(
+      'expenses',
+      JSON.stringify([
+        {
+          id: 'cached',
+          name: 'Stale cached row',
+          amount: 999,
+          category: 'Food',
+          isRecurring: false,
+          date: '2026-07-01',
+        },
+      ]),
+    );
     let release!: (v: any) => void;
-    pullFromCloud.mockReturnValueOnce(new Promise(res => { release = res; }));
+    pullFromCloud.mockReturnValueOnce(
+      new Promise(res => {
+        release = res;
+      }),
+    );
 
     render(<App />);
 
@@ -278,7 +310,6 @@ describe('Cloud is the source of truth', () => {
     expect(await screen.findByText(/could not reach the cloud/i)).toBeInTheDocument();
     expect(screen.getByText(/nothing has been lost/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
-    // Critically: no dashboard behind it presenting €0 as a real figure.
     expect(screen.queryByRole('navigation', { name: 'Primary' })).not.toBeInTheDocument();
   });
 
@@ -290,5 +321,15 @@ describe('Cloud is the source of truth', () => {
     await user.click(await screen.findByRole('button', { name: /try again/i }));
 
     expect(await screen.findByRole('navigation', { name: 'Primary' })).toBeInTheDocument();
+  });
+});
+
+describe('Gmail OAuth redirect toast', () => {
+  it('toasts and cleans gmail_connected query param on load', async () => {
+    window.history.replaceState({}, '', '/?gmail_connected=partner');
+    await renderApp();
+
+    expect(await screen.findByText("Connected Partner's Gmail")).toBeInTheDocument();
+    expect(window.location.search).toBe('');
   });
 });

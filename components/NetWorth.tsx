@@ -1,14 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { NetWorthState, Stock, PortfolioAsset, SavingsHistoryRecord, Loan } from '../types';
-import { Camera, Check, Trash2 } from 'lucide-react';
+import { ActiveTab, Expense, IncomeState, Loan, NetWorthState, PortfolioAsset, SavingsHistoryRecord, Stock } from '../types';
+import { Camera, Check, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { FormError } from './ui';
+import { deleteHistoryRecord, getSavingsHistory, recordSavingsHistory } from '../services/supabaseService';
 import {
-  AreaChart, AxisLabels, Card, EmptyState, Field, FieldLabel, IconBox, Input, ListRow,
-  PrimaryButton, SectionLabel, StatBlock, Tile, Tone, FormError,
-} from './ui';
-import { recordSavingsHistory, getSavingsHistory, deleteHistoryRecord } from '../services/supabaseService';
-import { assetBreakdown, num, totalAssets as sumAssets, totalLoanBalance } from '../utils/finance';
+  assetBreakdown,
+  monthlyIncomingTotal,
+  monthlySavingsFromUnspent,
+  num,
+  totalAssets as sumAssets,
+  totalLoanBalance,
+} from '../utils/finance';
+import { monthSpend } from '../utils/expenseSummary';
+import { useToday } from './useToday';
 
-interface NetWorthProps {
+export interface NetWorthProps {
   netWorthData: NetWorthState;
   setNetWorthData: React.Dispatch<React.SetStateAction<NetWorthState>>;
   stocks: Stock[];
@@ -16,36 +22,214 @@ interface NetWorthProps {
   userKey?: string;
   history: SavingsHistoryRecord[];
   setHistory: React.Dispatch<React.SetStateAction<SavingsHistoryRecord[]>>;
-  onSync?: (overrides?: any) => Promise<void>;
+  onSync?: (overrides?: Record<string, unknown>) => Promise<void>;
   loans?: Loan[];
+  income?: IncomeState;
+  expenses?: Expense[];
+  onNavigate?: (tab: ActiveTab) => void;
 }
 
+interface AssetSlice {
+  key: 'cash' | 'mutualFunds' | 'stocks' | 'gold' | 'other';
+  name: string;
+  sub: string;
+  value: number;
+  color: string;
+}
+
+const fmtEur = (n: number): string => {
+  const v = num(n);
+  return (v < 0 ? '−€' : '€') + Math.abs(v).toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  });
+};
+
+const monthShortYear = (dateInput: string | Date): string => {
+  const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(d.getTime())) return '';
+  const month = d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
+  const year = String(d.getFullYear()).slice(-2);
+  return `${month} ${year}`;
+};
+
+const buildChartPaths = (
+  values: readonly number[],
+  width: number,
+  height: number,
+): { line: string; area: string } => {
+  if (values.length === 0) return { line: '', area: '' };
+  const pts = values.length === 1 ? [values[0], values[0]] : values;
+  const minV = Math.min(...pts);
+  const maxV = Math.max(...pts);
+  const pad = Math.max(400, (maxV - minV) * 0.12);
+  const lo = minV - pad;
+  const hi = maxV + pad;
+  const rng = hi - lo || 1;
+  const n = pts.length;
+
+  const coords = pts.map((v, i) => [
+    (i / (n - 1)) * width,
+    height - 4 - ((v - lo) / rng) * (height - 12),
+  ] as const);
+
+  const line = coords
+    .map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`)
+    .join(' ');
+  return { line, area: `${line} L${width} ${height} L0 ${height} Z` };
+};
+
 export const NetWorth: React.FC<NetWorthProps> = ({
-  netWorthData, setNetWorthData, stocks, portfolio, userKey, history, setHistory, onSync, loans = []
+  netWorthData,
+  setNetWorthData,
+  stocks,
+  portfolio,
+  userKey,
+  history,
+  setHistory,
+  onSync,
+  loans = [],
+  income,
+  expenses = [],
+  onNavigate,
 }) => {
+  const today = useToday();
+  const [editing, setEditing] = useState(false);
+  const [cashDraft, setCashDraft] = useState('');
+  const [goldDraft, setGoldDraft] = useState('');
+  const [otherDraft, setOtherDraft] = useState('');
+  const [loanDraft, setLoanDraft] = useState('');
+
   const [isRecording, setIsRecording] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
   const breakdown = useMemo(
     () => assetBreakdown(netWorthData, stocks, portfolio),
-    [netWorthData, stocks, portfolio]
+    [netWorthData, stocks, portfolio],
   );
-  const { cash, stocks: stockValue, mutualFunds: portfolioValue } = breakdown;
 
-  const totalAssets = sumAssets(breakdown);
+  const totalAssetsValue = sumAssets(breakdown);
   const totalLiabilities = loans.length > 0 ? totalLoanBalance(loans) : num(netWorthData.remainingLoan);
-  const netWorth = totalAssets - totalLiabilities;
+  const netWorth = totalAssetsValue - totalLiabilities;
 
-  const handleValueChange = (field: keyof NetWorthState, value: string) => {
-    const numValue = parseFloat(value);
-    const newState = {
-      ...netWorthData,
-      [field]: isNaN(numValue) ? 0 : numValue
+  const monthIncoming = useMemo(
+    () => (income ? monthlyIncomingTotal(income, today) : 0),
+    [income, today],
+  );
+  const monthSpent = useMemo(() => monthSpend(expenses, today), [expenses, today]);
+  const monthlySavings = useMemo(
+    () => monthlySavingsFromUnspent(monthIncoming, monthSpent),
+    [monthIncoming, monthSpent],
+  );
+  const currentMonthName = today.toLocaleDateString('en-US', { month: 'long' });
+
+  const sortedHistory = useMemo(
+    () => [...history].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()),
+    [history],
+  );
+
+  const hasTrend = sortedHistory.length >= 2;
+  const trendDelta = hasTrend ? netWorth - num(sortedHistory[0].net_worth) : 0;
+  const firstSnapshotLabel = hasTrend ? monthShortYear(sortedHistory[0].created_at) : '';
+
+  const chartSeries = useMemo(() => {
+    if (sortedHistory.length === 0) {
+      const nowLabel = monthShortYear(new Date());
+      return {
+        values: [netWorth, netWorth],
+        labels: [nowLabel, '', 'NOW'] as [string, string, string],
+      };
+    }
+    const points = [
+      ...sortedHistory.map(h => ({
+        value: num(h.net_worth),
+        label: monthShortYear(h.created_at),
+      })),
+      { value: netWorth, label: 'NOW' },
+    ];
+    const mid = points[Math.floor((points.length - 1) / 2)];
+    return {
+      values: points.map(p => p.value),
+      labels: [points[0].label, points.length >= 3 ? mid.label : '', points[points.length - 1].label] as [
+        string,
+        string,
+        string,
+      ],
     };
-    setNetWorthData(newState);
+  }, [sortedHistory, netWorth]);
+
+  const chartPaths = useMemo(
+    () => buildChartPaths(chartSeries.values, 350, 140),
+    [chartSeries.values],
+  );
+
+  const slices = useMemo<AssetSlice[]>(() => {
+    const all: AssetSlice[] = [
+      {
+        key: 'cash',
+        name: 'Cash & savings',
+        sub: 'Liquid savings',
+        value: breakdown.cash,
+        color: '#0B0B0C',
+      },
+      {
+        key: 'mutualFunds',
+        name: 'ETF portfolio',
+        sub: `${portfolio.length} fund${portfolio.length !== 1 ? 's' : ''}`,
+        value: breakdown.mutualFunds,
+        color: '#6E56CF',
+      },
+      {
+        key: 'stocks',
+        name: 'Stocks',
+        sub: `${stocks.length} position${stocks.length !== 1 ? 's' : ''}`,
+        value: breakdown.stocks,
+        color: '#2F9E6E',
+      },
+      {
+        key: 'gold',
+        name: 'Gold',
+        sub: 'Physical gold',
+        value: breakdown.gold,
+        color: '#E07B39',
+      },
+      {
+        key: 'other',
+        name: 'Other',
+        sub: 'Real estate, crypto, etc.',
+        value: breakdown.other,
+        color: '#B4B4B0',
+      },
+    ];
+    return all.filter(s => s.value > 0);
+  }, [breakdown, portfolio.length, stocks.length]);
+
+  const openEditor = () => {
+    setCashDraft(String(num(netWorthData.accumulatedSavings)));
+    setGoldDraft(String(num(netWorthData.goldInvestment)));
+    setOtherDraft(String(num(netWorthData.otherAssets)));
+    setLoanDraft(String(num(netWorthData.remainingLoan)));
+    setEditing(true);
+  };
+
+  const handleSaveBalances = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parseOrZero = (raw: string): number => {
+      const v = parseFloat(raw);
+      return Number.isFinite(v) && v >= 0 ? v : 0;
+    };
+    const nextState: NetWorthState = {
+      ...netWorthData,
+      accumulatedSavings: parseOrZero(cashDraft),
+      goldInvestment: parseOrZero(goldDraft),
+      otherAssets: parseOrZero(otherDraft),
+      remainingLoan: loans.length === 0 ? parseOrZero(loanDraft) : num(netWorthData.remainingLoan),
+    };
+    setNetWorthData(nextState);
+    setEditing(false);
     if (onSync) {
-      onSync({ netWorthData: newState });
+      await onSync({ netWorthData: nextState });
     }
   };
 
@@ -58,286 +242,337 @@ export const NetWorth: React.FC<NetWorthProps> = ({
     setIsRecording(true);
     try {
       await recordSavingsHistory(userKey, {
-        total_assets: totalAssets,
+        total_assets: totalAssetsValue,
         total_liabilities: totalLiabilities,
         net_worth: netWorth,
-        savings_amount: cash,
-        investment_amount: portfolioValue,
-        gold_amount: netWorthData.goldInvestment,
-        stock_amount: stockValue
+        savings_amount: breakdown.cash,
+        investment_amount: breakdown.mutualFunds,
+        gold_amount: breakdown.gold,
+        stock_amount: breakdown.stocks,
       });
       const updatedHistory = await getSavingsHistory(userKey);
       setHistory(updatedHistory);
       setShowSuccess(true);
       setTimeout(() => setShowSuccess(false), 3000);
-    } catch (err: any) {
-      // Was a blocking alert(), which freezes the WebView on Android.
-      console.error(err);
-      setHistoryError(`Could not save the snapshot: ${err?.message ?? 'unknown error'}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'unknown error';
+      setHistoryError(`Could not save the snapshot: ${msg}`);
     } finally {
       setIsRecording(false);
     }
   };
 
   const handleDeleteRecord = async (id: string) => {
-    if (!confirm("Delete this historical record?")) return;
+    if (!confirm('Delete this historical record?')) return;
     try {
       setHistoryError(null);
       await deleteHistoryRecord(id);
       setHistory(history.filter(h => h.id !== id));
-    } catch (err: any) {
-      // Previously console-only: the row stayed on screen and the user had no
-      // way to know the delete had not happened.
-      console.error(err);
-      setHistoryError(`Could not delete that snapshot: ${err?.message ?? 'unknown error'}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'unknown error';
+      setHistoryError(`Could not delete that snapshot: ${msg}`);
     }
   };
 
-  // Timeline data for SVG chart
-  const timelineData = history.map(h => ({
-    date: new Date(h.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-    netWorth: h.net_worth,
-    assets: h.total_assets
-  }));
-
-  const lastSyncTime = history.length > 0
-    ? (() => {
-        const d = new Date(history[history.length - 1].created_at);
-        const diffMs = Date.now() - d.getTime();
-        const diffH = Math.floor(diffMs / 3_600_000);
-        const diffD = Math.floor(diffMs / 86_400_000);
-        if (diffH < 1) return 'just now';
-        if (diffH < 24) return `${diffH} hour${diffH !== 1 ? 's' : ''} ago`;
-        return `${diffD} day${diffD !== 1 ? 's' : ''} ago`;
-      })()
-    : null;
-
-  const debtRatio = totalAssets > 0 ? (totalLiabilities / totalAssets) * 100 : 0;
-
-  // Format helpers
-  const fmt = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 0 });
-
-  // Asset rows derived from actual data. Icons are Material Symbol names now,
-  // so IconBox owns the tint and size instead of each row carrying its own SVG.
-  type AssetRow = { icon: string; name: string; subtitle: string; value: number; tone: Tone };
-  const assetRows: AssetRow[] = [
-    cash > 0 && {
-      icon: 'account_balance_wallet',
-      name: 'Cash & Savings',
-      subtitle: 'Liquid savings',
-      value: cash,
-      tone: 'positive' as Tone,
-    },
-    portfolioValue > 0 && {
-      icon: 'trending_up',
-      name: 'Portfolio',
-      subtitle: `${portfolio.length} fund${portfolio.length !== 1 ? 's' : ''}`,
-      value: portfolioValue,
-      tone: 'primary' as Tone,
-    },
-    stockValue > 0 && {
-      icon: 'candlestick_chart',
-      name: 'Stocks',
-      subtitle: `${stocks.length} position${stocks.length !== 1 ? 's' : ''}`,
-      value: stockValue,
-      tone: 'primary' as Tone,
-    },
-    netWorthData.goldInvestment > 0 && {
-      icon: 'diamond',
-      name: 'Gold',
-      subtitle: 'Physical gold',
-      value: netWorthData.goldInvestment,
-      tone: 'tertiary' as Tone,
-    },
-    (netWorthData.otherAssets || 0) > 0 && {
-      icon: 'home_work',
-      name: 'Other Assets',
-      subtitle: 'Real estate, crypto, etc.',
-      value: netWorthData.otherAssets || 0,
-      tone: 'neutral' as Tone,
-    },
-  ].filter(Boolean) as AssetRow[];
-
-  const historySeries = history.map(h => h.net_worth);
-  const axisLabels = timelineData.length >= 2
-    ? [timelineData[0].date, timelineData[Math.floor(timelineData.length / 2)].date, timelineData[timelineData.length - 1].date]
-    : [];
-
   return (
-    <div className="flex flex-col gap-3 lg:grid lg:grid-cols-2 lg:gap-4 lg:items-start">
-      {/* ── Hero ── */}
-      <Card className="relative overflow-hidden lg:col-span-2">
-        <div className="absolute top-0 right-0 w-2/5 h-full bg-gradient-to-l from-primary/5 to-transparent pointer-events-none" />
-        <FieldLabel className="!tracking-[.24em] !text-secondary mb-3">Current Net Worth</FieldLabel>
-        <h1 className="text-num-lg font-bold tabular-nums mb-2">€{fmt(netWorth)}</h1>
+    <section data-screen-label="Net Worth" className="flex flex-col gap-8">
+      <div className="flex flex-col gap-3">
+        <span className="text-[13px] text-[#71717A]">Net worth</span>
         <div
-          className={`flex items-center gap-2 mb-5 ${netWorth >= 0 ? 'text-positive' : 'text-negative'}`}
+          data-testid="net-worth-hero"
+          className="text-[48px] font-medium tracking-[-0.045em] leading-none tabular-nums text-[#0B0B0C]"
         >
-          <span className="material-symbols-outlined" aria-hidden="true" style={{ fontSize: 18 }}>
-            {netWorth >= 0 ? 'trending_up' : 'trending_down'}
+          {fmtEur(netWorth)}
+        </div>
+        {hasTrend ? (
+          <span
+            className={`text-[13px] tabular-nums ${
+              trendDelta >= 0 ? 'text-[#1F8A4C]' : 'text-[#DC2626]'
+            }`}
+          >
+            {trendDelta >= 0 ? `+${fmtEur(trendDelta)}` : fmtEur(trendDelta)} since {firstSnapshotLabel}
           </span>
-          <span className="text-body font-semibold">
-            {netWorth >= 0 ? 'Assets exceed liabilities' : 'Liabilities exceed assets'}
-            <span className="font-normal text-secondary/60 tabular-nums">
-              {' '}· debt ratio {debtRatio.toFixed(0)}%
-            </span>
+        ) : (
+          <span className="text-[13px] text-[#71717A]">Save snapshots to track growth</span>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <svg
+          viewBox="0 0 350 140"
+          width="100%"
+          height="140"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="Net worth history chart"
+          className="block overflow-visible"
+        >
+          <line x1="0" y1="139.5" x2="350" y2="139.5" stroke="#EAEAE7" />
+          <path d={chartPaths.area} fill="#0B0B0C" fillOpacity="0.05" />
+          <path
+            d={chartPaths.line}
+            fill="none"
+            stroke="#0B0B0C"
+            strokeWidth="1.5"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+        <div className="flex justify-between font-mono text-[10px] text-[#A1A1AA]">
+          <span>{chartSeries.labels[0]}</span>
+          <span>{chartSeries.labels[1]}</span>
+          <span>{chartSeries.labels[2]}</span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div
+          data-testid="net-worth-assets-card"
+          className="bg-white border border-[#EAEAE7] rounded-[14px] p-4 flex flex-col gap-1.5"
+        >
+          <span className="text-[12px] text-[#71717A]">Assets</span>
+          <span className="text-[20px] font-medium tracking-[-0.02em] tabular-nums text-[#0B0B0C]">
+            {fmtEur(totalAssetsValue)}
           </span>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <StatBlock label="Total Assets" tone="positive" value={`€${fmt(totalAssets)}`} />
-          <StatBlock label="Total Liabilities" tone="negative" value={`-€${fmt(totalLiabilities)}`} />
+        <div
+          data-testid="net-worth-liabilities-card"
+          className="bg-white border border-[#EAEAE7] rounded-[14px] p-4 flex flex-col gap-1.5"
+        >
+          <span className="text-[12px] text-[#71717A]">Liabilities</span>
+          <span className="text-[20px] font-medium tracking-[-0.02em] tabular-nums text-[#0B0B0C]">
+            {fmtEur(totalLiabilities)}
+          </span>
         </div>
-      </Card>
+      </div>
 
-      {/* ── Asset breakdown ── */}
-      <Card>
-        <SectionLabel className="mb-3">Asset Breakdown</SectionLabel>
-        <div className="flex flex-col gap-2">
-          {assetRows.length === 0 && (
-            <EmptyState icon="account_balance">
-              No assets recorded yet. Add savings, funds or stocks to see the breakdown.
-            </EmptyState>
-          )}
-          {assetRows.map(row => (
-            <Tile key={row.name}>
-              <span className="flex items-center gap-3 min-w-0">
-                <IconBox icon={row.icon} tone={row.tone} />
-                <span className="min-w-0">
-                  <span className="block text-body font-bold truncate">{row.name}</span>
-                  <span className="block mt-0.5 text-label text-secondary/60">{row.subtitle}</span>
-                </span>
-              </span>
-              <span className="text-right flex-none">
-                <span className="block text-body font-bold tabular-nums">€{fmt(row.value)}</span>
-                <span className="block mt-0.5 text-micro font-bold text-positive tabular-nums">
-                  {totalAssets > 0 ? ((row.value / totalAssets) * 100).toFixed(0) : 0}%
-                </span>
-              </span>
-            </Tile>
-          ))}
-
-          <div className="bg-surface-container-lowest border border-outline-variant/12 rounded-xl p-3 flex items-center justify-between gap-3">
-            <span className="flex items-center gap-3 min-w-0">
-              <IconBox icon="credit_card" tone="negative" />
-              <span className="min-w-0">
-                <span className="block text-body font-bold">Loans</span>
-                <span className="block mt-0.5 text-label text-secondary/60">
-                  {loans.length > 0
-                    ? `${loans.length} from Debts tab`
-                    : 'manual entry below'}
-                </span>
-              </span>
+      {income && monthIncoming > 0 && (
+        <div
+          data-testid="net-worth-monthly-savings"
+          className="bg-white border border-[#EAEAE7] rounded-[14px] p-4 flex items-center justify-between gap-3"
+        >
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="text-[14px] font-medium text-[#0B0B0C]">
+              Auto-saved this month
             </span>
-            <span className="text-right flex-none">
-              <span className="block text-body font-bold tabular-nums">-€{fmt(totalLiabilities)}</span>
-              <span className="block mt-0.5 text-micro font-bold text-negative tabular-nums">
-                {debtRatio.toFixed(0)}% ratio
-              </span>
+            <span className="text-[12px] text-[#71717A] truncate">
+              Unspent from {currentMonthName} incoming cash
             </span>
           </div>
-        </div>
-      </Card>
-
-      {/* ── Manual inputs ── */}
-      <Card className="flex flex-col gap-3">
-        <SectionLabel>Manual Inputs</SectionLabel>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Physical Gold" htmlFor="nw-gold">
-            <Input
-              id="nw-gold"
-              type="number"
-              value={netWorthData.goldInvestment || ''}
-              onChange={e => handleValueChange('goldInvestment', e.target.value)}
-              placeholder="0"
-            />
-          </Field>
-          <Field label="Other Assets" htmlFor="nw-other">
-            <Input
-              id="nw-other"
-              type="number"
-              value={netWorthData.otherAssets || ''}
-              onChange={e => handleValueChange('otherAssets', e.target.value)}
-              placeholder="0"
-            />
-          </Field>
-        </div>
-        {loans.length === 0 && (
-          <Field label="Remaining Loan" htmlFor="nw-loan">
-            <Input
-              id="nw-loan"
-              type="number"
-              value={netWorthData.remainingLoan || ''}
-              onChange={e => handleValueChange('remainingLoan', e.target.value)}
-              placeholder="0"
-            />
-          </Field>
-        )}
-      </Card>
-
-      {/* ── Historical performance ── */}
-      <Card className="lg:col-span-2">
-        <h2 className="text-title font-bold">Historical Performance</h2>
-        <p className="mt-1 mb-4 text-label text-secondary">Net worth over recorded snapshots</p>
-
-        {historySeries.length >= 2 ? (
-          <>
-            <div className="h-40">
-              <AreaChart points={historySeries} label="Net worth over recorded snapshots" />
-            </div>
-            <AxisLabels labels={axisLabels} className="mt-3" />
-          </>
-        ) : (
-          <EmptyState icon="timeline">
-            Record your first snapshot to begin tracking your wealth growth over time.
-          </EmptyState>
-        )}
-
-        <div className="mt-4 p-4 rounded-xl bg-surface-container-highest/30 flex items-center justify-between gap-3">
-          <span className="flex items-center gap-3 min-w-0">
-            <IconBox icon="history" />
-            <span className="text-caption text-secondary">
-              {lastSyncTime
-                ? <>Last snapshot <span className="text-on-surface font-bold">{lastSyncTime}</span></>
-                : 'No snapshots recorded yet'}
+          <div className="flex flex-col items-end gap-0.5 flex-none">
+            <span
+              className={`text-[18px] font-medium tracking-[-0.02em] tabular-nums ${
+                monthlySavings.over > 0 ? 'text-[#DC2626]' : 'text-[#1F8A4C]'
+              }`}
+            >
+              {monthlySavings.over > 0
+                ? `Over by ${fmtEur(monthlySavings.over)}`
+                : fmtEur(monthlySavings.saved)}
             </span>
-          </span>
-          <PrimaryButton
-            size="md"
-            className="flex-none"
-            onClick={handleRecordSnapshot}
-            disabled={isRecording || !userKey}
-          >
-            {showSuccess ? <Check size={16} /> : <Camera size={16} />}
-            {showSuccess ? 'Saved!' : isRecording ? 'Saving…' : 'Snapshot'}
-          </PrimaryButton>
+            {monthlySavings.saved > 0 && monthlySavings.savingsRatePct !== null && (
+              <span className="text-[11px] font-medium tabular-nums text-[#1F8A4C]">
+                {monthlySavings.savingsRatePct}% saved
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="m-0 text-[15px] font-medium tracking-[-0.01em] text-[#0B0B0C] whitespace-nowrap">
+            Assets
+          </h2>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => (editing ? setEditing(false) : openEditor())}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E4E0] bg-white px-3 py-1.5 text-xs font-medium text-[#0B0B0C] hover:bg-[#F5F5F3] transition-colors cursor-pointer"
+            >
+              {editing ? <X size={13} /> : <SlidersHorizontal size={13} />}
+              {editing ? 'Close' : 'Edit'}
+            </button>
+            <button
+              type="button"
+              onClick={handleRecordSnapshot}
+              disabled={isRecording}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E4E0] bg-white px-3 py-1.5 text-xs font-medium text-[#0B0B0C] hover:bg-[#F5F5F3] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {showSuccess ? <Check size={13} /> : <Camera size={13} />}
+              {showSuccess ? 'Saved' : isRecording ? 'Saving…' : 'Snapshot'}
+            </button>
+          </div>
         </div>
 
-        <FormError className="mt-3">{historyError}</FormError>
+        <FormError>{historyError}</FormError>
 
-        {history.length > 0 && (
-          <div className="mt-3 flex flex-col">
-            {[...history].reverse().slice(0, 6).map((h, i, arr) => (
-              <ListRow key={h.id} divider={i < arr.length - 1} className="h-11 group">
-                <span className="text-label text-secondary tabular-nums">
-                  {new Date(h.created_at).toLocaleDateString(undefined, {
-                    day: 'numeric', month: 'short', year: 'numeric',
+        {editing && (
+          <form
+            onSubmit={handleSaveBalances}
+            noValidate
+            className="bg-white border border-[#EAEAE7] rounded-[14px] p-4 flex flex-col gap-3"
+          >
+            <div className="flex flex-col divide-y divide-[#F0F0ED]">
+              <label htmlFor="nw-cash" className="flex items-center justify-between gap-3 py-2.5 first:pt-0">
+                <span className="text-[14px] text-[#0B0B0C]">Cash & savings</span>
+                <input
+                  id="nw-cash"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={cashDraft}
+                  onChange={e => setCashDraft(e.target.value)}
+                  className="w-[120px] h-8 border-0 bg-[#F5F5F3] rounded-[8px] px-2.5 text-right text-[14px] tabular-nums text-[#0B0B0C] outline-none focus:ring-1 focus:ring-[#0B0B0C]"
+                />
+              </label>
+              <label htmlFor="nw-gold" className="flex items-center justify-between gap-3 py-2.5">
+                <span className="text-[14px] text-[#0B0B0C]">Gold</span>
+                <input
+                  id="nw-gold"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={goldDraft}
+                  onChange={e => setGoldDraft(e.target.value)}
+                  className="w-[120px] h-8 border-0 bg-[#F5F5F3] rounded-[8px] px-2.5 text-right text-[14px] tabular-nums text-[#0B0B0C] outline-none focus:ring-1 focus:ring-[#0B0B0C]"
+                />
+              </label>
+              <label htmlFor="nw-other" className="flex items-center justify-between gap-3 py-2.5">
+                <span className="text-[14px] text-[#0B0B0C]">Other assets</span>
+                <input
+                  id="nw-other"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={otherDraft}
+                  onChange={e => setOtherDraft(e.target.value)}
+                  className="w-[120px] h-8 border-0 bg-[#F5F5F3] rounded-[8px] px-2.5 text-right text-[14px] tabular-nums text-[#0B0B0C] outline-none focus:ring-1 focus:ring-[#0B0B0C]"
+                />
+              </label>
+              {loans.length === 0 && (
+                <label htmlFor="nw-loan" className="flex items-center justify-between gap-3 py-2.5 last:pb-0">
+                  <span className="text-[14px] text-[#0B0B0C]">Remaining loan</span>
+                  <input
+                    id="nw-loan"
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={loanDraft}
+                    onChange={e => setLoanDraft(e.target.value)}
+                    className="w-[120px] h-8 border-0 bg-[#F5F5F3] rounded-[8px] px-2.5 text-right text-[14px] tabular-nums text-[#0B0B0C] outline-none focus:ring-1 focus:ring-[#0B0B0C]"
+                  />
+                </label>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {onNavigate ? (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('portfolio')}
+                    className="rounded-full border border-[#E4E4E0] bg-[#FAFAF9] px-3 py-1 text-xs font-medium text-[#71717A] hover:text-[#0B0B0C] cursor-pointer"
+                  >
+                    Portfolio
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('stocks')}
+                    className="rounded-full border border-[#E4E4E0] bg-[#FAFAF9] px-3 py-1 text-xs font-medium text-[#71717A] hover:text-[#0B0B0C] cursor-pointer"
+                  >
+                    Stocks
+                  </button>
+                </div>
+              ) : (
+                <span />
+              )}
+              <button
+                type="submit"
+                className="h-9 rounded-[10px] border-0 bg-[#0B0B0C] px-4 text-[13px] font-medium text-[#FAFAF9] hover:bg-[#27272A] transition-colors cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="flex h-[6px] rounded-[3px] overflow-hidden gap-[2px] bg-[#F0F0ED]">
+          {slices.map(s => (
+            <div
+              key={s.key}
+              style={{ flex: s.value, backgroundColor: s.color }}
+              title={`${s.name}: ${fmtEur(s.value)}`}
+            />
+          ))}
+        </div>
+
+        {slices.length > 0 ? (
+          <div className="flex flex-col border-t border-[#EAEAE7]">
+            {slices.map(row => {
+              const pct = totalAssetsValue > 0 ? Math.round((row.value / totalAssetsValue) * 100) : 0;
+              return (
+                <div
+                  key={row.key}
+                  className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-3 py-3 border-b border-[#EAEAE7]"
+                >
+                  <span
+                    className="w-2 h-2 rounded-[2px] flex-none"
+                    style={{ backgroundColor: row.color }}
+                  />
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[14px] text-[#0B0B0C] truncate">{row.name}</span>
+                    <span className="text-[12px] text-[#A1A1AA] truncate">{row.sub}</span>
+                  </div>
+                  <span className="font-mono text-[11px] text-[#A1A1AA] tabular-nums">{pct}%</span>
+                  <span className="text-[14px] tabular-nums min-w-[72px] text-right text-[#0B0B0C]">
+                    {fmtEur(row.value)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="m-0 py-4 text-[13px] text-[#71717A] border-t border-b border-[#EAEAE7]">
+            No assets recorded yet. Tap Edit to add your balances.
+          </p>
+        )}
+      </div>
+
+      {sortedHistory.length > 0 && (
+        <div className="flex flex-col gap-3">
+          <h2 className="m-0 text-[15px] font-medium tracking-[-0.01em] text-[#0B0B0C]">
+            Snapshots
+          </h2>
+          <div className="flex flex-col border-t border-[#EAEAE7]">
+            {[...sortedHistory].reverse().slice(0, 6).map(h => (
+              <div
+                key={h.id}
+                className="flex items-center justify-between gap-3 py-2.5 border-b border-[#EAEAE7]"
+              >
+                <span className="font-mono text-[11px] text-[#71717A] tabular-nums">
+                  {new Date(h.created_at).toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
                   })}
                 </span>
-                <span className="flex items-center gap-2">
-                  <span className="text-body font-semibold tabular-nums">€{fmt(h.net_worth)}</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[14px] tabular-nums text-[#0B0B0C]">
+                    {fmtEur(h.net_worth)}
+                  </span>
                   <button
+                    type="button"
                     onClick={() => handleDeleteRecord(h.id)}
                     aria-label="Delete snapshot"
-                    className="w-11 h-11 flex items-center justify-center text-secondary hover:text-negative transition-colors md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                    className="p-1.5 rounded-full text-[#A1A1AA] hover:text-[#DC2626] hover:bg-[#F5F5F3] transition-colors cursor-pointer"
                   >
                     <Trash2 size={13} />
                   </button>
-                </span>
-              </ListRow>
+                </div>
+              </div>
             ))}
           </div>
-        )}
-      </Card>
-    </div>
+        </div>
+      )}
+    </section>
   );
 };

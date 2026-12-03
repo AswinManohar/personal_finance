@@ -174,8 +174,8 @@ describe('date resolution on pull', () => {
 
   it('a 42703 on select falls all the way back and still returns expenses', async () => {
     tableRows('user_expenses').push(cloudRow('legacy', { date: null }));
-    // Two failures: the ladder sheds `is_subscription` first, then `date`.
-    db.failures.set('user_expenses.select', { message: 'column "date" does not exist', times: 2 });
+    // Three failures: the ladder sheds `owner`, then `is_subscription`, then `date`.
+    db.failures.set('user_expenses.select', { message: 'column "date" does not exist', times: 3 });
     const { data } = await pullFromCloud(USER);
     expect(data.expenses).toHaveLength(1);
     expect(data.expenses[0].id).toBe('legacy');
@@ -186,11 +186,11 @@ describe('date resolution on pull', () => {
 
   it('a missing is_subscription column does not cost us the date column', async () => {
     // The live pre-migration state: `date` shipped and is correct, the newer
-    // column has not landed. A single retry that dropped straight to the
+    // columns have not landed. A single retry that dropped straight to the
     // pre-`date` list would silently re-derive every date from created_at —
     // undoing the whole reason `date` exists.
     tableRows('user_expenses').push(cloudRow('kept', { date: '2026-08-20' }));
-    db.failures.set('user_expenses.select', 'column "is_subscription" does not exist');
+    db.failures.set('user_expenses.select', { message: 'column "is_subscription" does not exist', times: 2 });
     const { data } = await pullFromCloud(USER);
     expect(data.expenses[0].date).toBe('2026-08-20');
     expect(data.expenses[0].isSubscription).toBeUndefined();
@@ -206,22 +206,22 @@ describe('date on push', () => {
   });
 
   it('a 42703 on upsert sheds `date` too and still saves the row', async () => {
-    // Two failures, because the self-heal now sheds one column per retry:
-    // `is_subscription` first, then `date`. A schema missing both is the
-    // genuinely old one this fallback exists for.
-    db.failures.set('user_expenses.upsert', { message: 'schema cache', times: 2 });
+    // Three failures, because the self-heal sheds one column per retry:
+    // `owner`, then `is_subscription`, then `date`.
+    db.failures.set('user_expenses.upsert', { message: 'schema cache', times: 3 });
     await pushToCloud(USER, { expenses: [expense('a', { date: '2026-08-24' })] });
     const row = cloudExpenseRows()[0];
     expect(row.name).toBe('e-a');
     expect(row.date).toBeUndefined();
     expect(row.is_subscription).toBeUndefined();
+    expect(row.owner).toBeUndefined();
   });
 
   it('a single stale-column failure keeps a date that is already correct', async () => {
-    // The regression this ladder prevents: one retry that dropped both columns
-    // discarded a migrated, correct `date` merely because the newer column had
-    // not landed yet.
-    db.failures.set('user_expenses.upsert', 'column "is_subscription" does not exist');
+    // The regression this ladder prevents: one retry that dropped all newer
+    // columns discarded a migrated, correct `date` merely because a newer
+    // column had not landed yet.
+    db.failures.set('user_expenses.upsert', { message: 'column "is_subscription" does not exist', times: 2 });
     await pushToCloud(USER, { expenses: [expense('a', { date: '2026-08-24' })] });
     expect(cloudExpenseRows()[0].date).toBe('2026-08-24');
   });
@@ -266,9 +266,10 @@ describe('is_subscription round-trip', () => {
   });
 
   it('a 42703 on upsert drops is_subscription but keeps date', async () => {
-    // The pre-migration state for THIS change: `date` exists, the new column
-    // does not. Dropping both would regress dates that are already correct.
-    db.failures.set('user_expenses.upsert', 'column "is_subscription" does not exist');
+    // The pre-migration state for THIS change: `date` exists, `owner` and
+    // `is_subscription` do not. Dropping all three would regress dates that
+    // are already correct.
+    db.failures.set('user_expenses.upsert', { message: 'column "is_subscription" does not exist', times: 2 });
     await pushToCloud(USER, { expenses: [
       expense('a', { date: '2026-08-24', isRecurring: true, isSubscription: true }),
     ] });
