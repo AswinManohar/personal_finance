@@ -1,6 +1,14 @@
 node_modules/
 .venv*/
 .env
+.env.*
+*.sw?
+.logfire/
+.claude/
+*.jks
+*.keystore
+*.pem
+*.key
 dist/
 __pycache__/
 *.pyc
@@ -9,5 +17,7 @@ logs/
 .gitignore
 .dockerignore
 notebooks/
+android/
+tests/
 .VSCode*/
 .vscode/

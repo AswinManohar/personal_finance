@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -38,7 +38,12 @@
                  another <data> in the block above: Android combines every <data>
                  element inside one filter across its attributes, so adding this
                  scheme there would inherit android:host="review" and the
-                 hostless redirect would never match. -->
+                 hostless redirect would never match. Likewise, android:path is
+                 omitted here because Android only matches path attributes when
+                 android:host is also specified, whereas Google's Android OAuth
+                 redirect URI (`com.aswinmanohar.cashflow:/oauth2redirect`) is
+                 hostless; exact path prefix and OAuth `state` validation are
+                 enforced in `services/gmailAuth.ts`. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

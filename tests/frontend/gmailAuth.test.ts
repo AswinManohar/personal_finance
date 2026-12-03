@@ -157,15 +157,83 @@ describe('authorize', () => {
     const { url } = vi.mocked(Browser.open).mock.calls[0][0] as { url: string };
     expect(url).toContain('prompt=consent');
     expect(url).toContain('code_challenge_method=S256');
+    const state = new URL(url).searchParams.get('state');
+    expect(state).toBeTruthy();
+    expect(state!.length).toBeGreaterThanOrEqual(16);
+
+    vi.unstubAllEnvs();
+  });
+
+  it('ignores callbacks with a missing or mismatched state parameter', async () => {
+    vi.stubEnv('VITE_GOOGLE_ANDROID_CLIENT_ID', 'test-android-client-id');
+    vi.resetModules();
+
+    let urlListener: ((event: { url: string }) => void) | undefined;
+    const { App } = await import('@capacitor/app');
+    vi.mocked(App.addListener).mockImplementationOnce((async (_event: string, cb: (event: { url: string }) => void) => {
+      urlListener = cb;
+      return { remove: vi.fn().mockResolvedValue(undefined) };
+    }) as never);
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes('oauth2.googleapis.com/token')) {
+        return {
+          ok: true,
+          json: async () => ({
+            access_token: 'valid-access',
+            refresh_token: 'valid-refresh',
+            expires_in: 3600,
+          }),
+        };
+      }
+      if (String(url).endsWith('/profile')) {
+        return { ok: true, json: async () => ({ emailAddress: 'me@example.com' }) };
+      }
+      return { ok: false, status: 404 };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const mod = await import('../../services/gmailAuth');
+    const authPromise = mod.authorize('me');
+
+    const { Browser } = await import('@capacitor/browser');
+    await vi.waitFor(() => expect(Browser.open).toHaveBeenCalled());
+
+    const { url } = vi.mocked(Browser.open).mock.calls[0][0] as { url: string };
+    const expectedState = new URL(url).searchParams.get('state');
+    expect(expectedState).toBeTruthy();
+
+    // Spoofed callbacks without state or with a wrong state must be ignored.
+    urlListener?.({ url: 'com.aswinmanohar.cashflow:/oauth2redirect?code=evil-code' });
+    urlListener?.({ url: 'com.aswinmanohar.cashflow:/oauth2redirect?code=evil-code&state=wrong-state' });
+    await Promise.resolve();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Legitimate callback with the matching state still succeeds.
+    urlListener?.({
+      url: `com.aswinmanohar.cashflow:/oauth2redirect?code=legit-code&state=${expectedState}`,
+    });
+    await expect(authPromise).resolves.toBe(true);
+
+    const tokenCall = fetchMock.mock.calls.find(([u]) => String(u).includes('oauth2.googleapis.com/token'));
+    expect(String(tokenCall?.[1]?.body ?? '')).toContain('code=legit-code');
 
     vi.unstubAllEnvs();
   });
 });
 
 describe('revoke', () => {
-  it('clears the stored token', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+  it('sends the token in a form-encoded POST body and clears the stored token', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+
     await revoke();
+
+    expect(fetchMock).toHaveBeenCalledWith('https://oauth2.googleapis.com/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'token=stored-refresh-token',
+    });
     expect(secureStore.remove).toHaveBeenCalled();
   });
 });
@@ -221,9 +289,14 @@ describe('multi-account partner support', () => {
     await vi.waitFor(() => expect(Browser.open).toHaveBeenCalled());
 
     const { url } = vi.mocked(Browser.open).mock.calls[0][0] as { url: string };
-    expect(new URL(url).searchParams.get('prompt')).toBe('consent select_account');
+    const authUrl = new URL(url);
+    expect(authUrl.searchParams.get('prompt')).toBe('consent select_account');
+    const state = authUrl.searchParams.get('state');
+    expect(state).toBeTruthy();
 
-    urlListener?.({ url: 'com.aswinmanohar.cashflow:/oauth2redirect?code=partner-code' });
+    urlListener?.({
+      url: `com.aswinmanohar.cashflow:/oauth2redirect?code=partner-code&state=${state}`,
+    });
     await expect(authPromise).resolves.toBe(true);
 
     expect(secureStore.set).toHaveBeenCalledWith({

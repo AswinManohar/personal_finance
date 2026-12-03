@@ -76,8 +76,13 @@ const EURO_AMOUNT = /\d+,\d{2}\s*EUR|EUR\s*\d+,\d{2}/;
 
 export const looksTransactional = (body: string): boolean => EURO_AMOUNT.test(body);
 
+const extractAddrSpec = (sender: string): string => {
+  const match = /<([^<>]+)>\s*$/.exec(sender);
+  return (match ? match[1] : sender).trim().toLowerCase();
+};
+
 const senderMatches = (sender: string): boolean =>
-  sender.toLowerCase().includes(KONTOWECKER_SENDER);
+  extractAddrSpec(sender) === KONTOWECKER_SENDER;
 
 /**
  * Returns one entry per transaction, or null if this is not a Kontowecker

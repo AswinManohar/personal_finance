@@ -281,7 +281,17 @@ export const FinanceChat: React.FC<FinanceChatProps> = ({ isGuest, onNavigate })
                 <div key={msg.id} className="flex justify-start">
                   <div className="max-w-[92%] text-[#0B0B0C] py-0.5 flex flex-col gap-2">
                     <div className="space-y-2 text-[14px] leading-[1.55] text-[#0B0B0C] [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_strong]:font-semibold [&_strong]:text-[#0B0B0C] [&_code]:bg-[#F0F0ED] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_code]:font-mono [&_code]:text-[12px] [&_table]:w-full [&_th]:text-left [&_th]:pr-3 [&_td]:pr-3">
-                      <ReactMarkdown>{msg.content}</ReactMarkdown>
+                      <ReactMarkdown
+                        disallowedElements={['img']}
+                        unwrapDisallowed
+                        components={{
+                          a: ({ node: _node, ...props }) => (
+                            <a {...props} target="_blank" rel="noopener noreferrer" />
+                          ),
+                        }}
+                      >
+                        {msg.content}
+                      </ReactMarkdown>
                     </div>
                     {((msg.toolsUsed && msg.toolsUsed.length > 0) || msg.dataAsOf) && (
                       <div className="flex flex-wrap items-center gap-1.5 pt-1">

@@ -25,6 +25,7 @@ import { Capacitor } from '@capacitor/core';
 import { AlertTriangle, CloudOff, RefreshCw, Settings } from 'lucide-react';
 import { pullFromCloud, pushToCloud, isNetworkError, supabase } from './services/supabaseService';
 import { signOut, initAuth } from './services/auth';
+import { revoke as revokeGmail } from './services/gmailAuth';
 import { startNativeShell } from './services/nativeShell';
 
 // Global Error Boundary
@@ -398,6 +399,7 @@ const AppMain: React.FC = () => {
   }, []);
 
   const handleLogout = async () => {
+    await Promise.allSettled([revokeGmail('me'), revokeGmail('partner')]);
     await signOut();
     setSessionUserId(null);
     setIsGuest(false);
