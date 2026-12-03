@@ -299,7 +299,7 @@ def test_last_days_overrides_and_end_date_combinations():
     assert s_end["matches"][0]["id"] == "e5"
 
 
-@pytest.mark.parametrize("bad_last_days", [0, -5, True, False])
+@pytest.mark.parametrize("bad_last_days", [0, -5, True, False, 3651, 10**9])
 def test_invalid_last_days_raises_value_error(bad_last_days):
     data = _sample_data()
     with pytest.raises(ValueError, match="last_days"):
@@ -308,6 +308,42 @@ def test_invalid_last_days_raises_value_error(bad_last_days):
         compare_owners(data, last_days=bad_last_days)
     with pytest.raises(ValueError, match="last_days"):
         search_expenses(data, query="coat", last_days=bad_last_days)
+
+
+def test_date_overflow_raises_value_error_and_occurrences_capped():
+    data = _sample_data()
+    with pytest.raises(ValueError, match="bounds"):
+        query_spending(data, end_date="0001-01-01", last_days=30)
+    with pytest.raises(ValueError, match="bounds"):
+        search_expenses(data, query="coat", end_date="0001-01-01", last_days=30)
+
+    # Weekly recurring over a 200-year span is capped at 5,000 occurrences.
+    weekly = {
+        "id": "r-cap",
+        "name": "Weekly",
+        "amount": 10.0,
+        "category": "Other",
+        "isRecurring": True,
+        "recurringFrequency": "weekly",
+        "date": "2000-01-01",
+        "owner": "me",
+    }
+    occs = occurrences_in_window(weekly, date(2000, 1, 1), date(2200, 12, 31))
+    assert len(occs) == 5_000
+
+    # Anchor near date.max must not raise OverflowError.
+    edge = {
+        "id": "r-edge",
+        "name": "Edge",
+        "amount": 10.0,
+        "category": "Other",
+        "isRecurring": True,
+        "recurringFrequency": "weekly",
+        "date": "9999-12-28",
+        "owner": "me",
+    }
+    edge_occs = occurrences_in_window(edge, date(9999, 12, 1), date(9999, 12, 31))
+    assert [o["date"] for o in edge_occs] == ["9999-12-28"]
 
 
 def test_recurring_day31_clamping_without_drift():

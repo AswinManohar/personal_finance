@@ -259,6 +259,30 @@ def test_oauth_start_configured_and_return_to_validation(monkeypatch, env_key):
     )
     assert bad.status_code == 400
 
+    # Unallowlisted external origin and userinfo-bearing URLs must be rejected with 400.
+    evil = client.post(
+        "/api/gmail/oauth/start",
+        json={"owner": "me", "return_to": "https://evil.example/steal"},
+    )
+    assert evil.status_code == 400
+    assert evil.json()["detail"]["code"] == "INVALID_RETURN_TO"
+
+    userinfo = client.post(
+        "/api/gmail/oauth/start",
+        json={"owner": "me", "return_to": "https://cashflow.example@evil.example/steal"},
+    )
+    assert userinfo.status_code == 400
+    assert userinfo.json()["detail"]["code"] == "INVALID_RETURN_TO"
+
+    # Extra origins configured via ALLOWED_OAUTH_RETURN_ORIGINS are accepted.
+    monkeypatch.setenv("ALLOWED_OAUTH_RETURN_ORIGINS", "https://custom-app.example")
+    allowed_extra = client.post(
+        "/api/gmail/oauth/start",
+        json={"owner": "me", "return_to": "https://custom-app.example/settings"},
+    )
+    assert allowed_extra.status_code == 200
+    monkeypatch.delenv("ALLOWED_OAUTH_RETURN_ORIGINS", raising=False)
+
     resp = client.post(
         "/api/gmail/oauth/start",
         json={"owner": "partner", "return_to": "https://cashflow.example/data"},
@@ -357,6 +381,30 @@ def test_oauth_callback_upserts_encrypted_token_and_redirects_or_renders_html(mo
     )
     exp_resp = client.get("/api/gmail/oauth/callback", params={"code": "x", "state": expired})
     assert exp_resp.status_code == 400
+
+    # 5. Unallowlisted return_to inside signed state is stripped on /callback (renders HTML, no 302)
+    evil_state = sign_oauth_state(
+        {"user_key": "user-1", "owner": "partner", "return_to": "https://evil.example/steal"},
+        env_key,
+    )
+    stripped_resp = client.get(
+        "/api/gmail/oauth/callback",
+        params={"code": "auth-code-3", "state": evil_state},
+        follow_redirects=False,
+    )
+    assert stripped_resp.status_code == 200
+    assert "text/html" in stripped_resp.headers["content-type"]
+    assert "location" not in stripped_resp.headers
+    assert "evil.example" not in stripped_resp.text
+
+    stripped_err = client.get(
+        "/api/gmail/oauth/callback",
+        params={"error": "access_denied", "state": evil_state},
+        follow_redirects=False,
+    )
+    assert stripped_err.status_code == 400
+    assert "text/html" in stripped_err.headers["content-type"]
+    assert "location" not in stripped_err.headers
 
 
 # --- Connections list, token redaction, disconnect, pre-migration -------------

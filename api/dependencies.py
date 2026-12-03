@@ -149,13 +149,12 @@ def get_current_user_id(
             print(f"Auth Error (Bearer): {e}")
 
     if personal_token:
-        if not PERSONAL_API_TOKEN or not PERSONAL_USER_ID:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="PERSONAL_API_TOKEN and PERSONAL_USER_ID must be set for personal token auth",
-            )
         # Constant-time: a plain == leaks how many leading bytes matched.
-        if hmac.compare_digest(personal_token, PERSONAL_API_TOKEN):
+        if (
+            PERSONAL_API_TOKEN
+            and PERSONAL_USER_ID
+            and hmac.compare_digest(personal_token, PERSONAL_API_TOKEN)
+        ):
             return PERSONAL_USER_ID
 
     raise HTTPException(

@@ -34,6 +34,8 @@ SUBSCRIPTION_NAME_RE = re.compile(
 ALL_GOAL_SOURCES = ("cash", "stocks", "mutualFunds", "gold", "other")
 VALID_OWNERS = ("all", "me", "partner")
 VALID_GROUP_BY = ("category", "month", "owner", "vendor")
+MAX_LAST_DAYS = 3650
+MAX_OCCURRENCES = 5_000
 
 
 def today_berlin() -> date:
@@ -91,7 +93,9 @@ def _safe_expense_date(expense: dict) -> Optional[date]:
 
 
 def _last_day_of_month(year: int, month: int) -> int:
-    nxt = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    if month == 12:
+        return 31
+    nxt = date(year, month + 1, 1)
     return (nxt - timedelta(days=1)).day
 
 
@@ -154,11 +158,14 @@ def occurrences_in_window(expense: dict, lo: date, hi: date) -> list[dict]:
     amt = num(expense.get("amount"))
     occurrences: list[dict] = []
     n = 0
-    while n <= 100_000:
-        if kind == "days":
-            occ = anchor + timedelta(days=step * n)
-        else:
-            occ = _add_months_clamped(anchor, step * n)
+    while n <= 100_000 and len(occurrences) < MAX_OCCURRENCES:
+        try:
+            if kind == "days":
+                occ = anchor + timedelta(days=step * n)
+            else:
+                occ = _add_months_clamped(anchor, step * n)
+        except (OverflowError, ValueError):
+            break
         if occ > hi:
             break
         if occ >= lo and occ >= anchor:
@@ -303,8 +310,13 @@ def _pending_note(data: HouseholdFinanceData) -> Optional[str]:
 def _validate_last_days(last_days: Optional[int]) -> Optional[int]:
     if last_days is None:
         return None
-    if isinstance(last_days, bool) or not isinstance(last_days, int) or last_days < 1:
-        raise ValueError("last_days must be a positive integer")
+    if (
+        isinstance(last_days, bool)
+        or not isinstance(last_days, int)
+        or last_days < 1
+        or last_days > MAX_LAST_DAYS
+    ):
+        raise ValueError(f"last_days must be an integer between 1 and {MAX_LAST_DAYS}")
     return last_days
 
 
@@ -316,22 +328,25 @@ def _resolve_default_window(
 ) -> tuple[date, date, list[str]]:
     days_opt = _validate_last_days(last_days)
     notes: list[str] = []
-    if start_date is None and end_date is None:
-        hi = as_of
-        if days_opt is not None:
-            lo = hi - timedelta(days=days_opt - 1)
+    try:
+        if start_date is None and end_date is None:
+            hi = as_of
+            if days_opt is not None:
+                lo = hi - timedelta(days=days_opt - 1)
+            else:
+                lo = hi - timedelta(days=29)
+                notes.append(f"No date range specified; defaulted to the last 30 days ({lo.isoformat()} to {hi.isoformat()}).")
+        elif start_date is None and end_date is not None:
+            hi = _parse_date(end_date)
+            days = days_opt if days_opt is not None else 30
+            lo = hi - timedelta(days=days - 1)
         else:
-            lo = hi - timedelta(days=29)
-            notes.append(f"No date range specified; defaulted to the last 30 days ({lo.isoformat()} to {hi.isoformat()}).")
-    elif start_date is None and end_date is not None:
-        hi = _parse_date(end_date)
-        days = days_opt if days_opt is not None else 30
-        lo = hi - timedelta(days=days - 1)
-    else:
-        lo = _parse_date(start_date)
-        hi = _parse_date(end_date) if end_date is not None else as_of
-        if days_opt is not None:
-            notes.append("Explicit start_date was provided; ignored last_days.")
+            lo = _parse_date(start_date)
+            hi = _parse_date(end_date) if end_date is not None else as_of
+            if days_opt is not None:
+                notes.append("Explicit start_date was provided; ignored last_days.")
+    except OverflowError as exc:
+        raise ValueError("Date range is out of supported bounds") from exc
 
     if lo > hi:
         lo, hi = hi, lo
@@ -531,27 +546,30 @@ def search_expenses(
     lo_s: Optional[str] = None
     hi_s: Optional[str] = None
     window: Optional[dict] = None
-    if start_date is None and end_date is None:
-        if days_opt is not None:
-            hi = data.as_of
+    try:
+        if start_date is None and end_date is None:
+            if days_opt is not None:
+                hi = data.as_of
+                lo = hi - timedelta(days=days_opt - 1)
+                lo_s, hi_s = lo.isoformat(), hi.isoformat()
+                window = {"from": lo_s, "to": hi_s}
+        elif start_date is None and end_date is not None and days_opt is not None:
+            hi = _parse_date(end_date)
             lo = hi - timedelta(days=days_opt - 1)
             lo_s, hi_s = lo.isoformat(), hi.isoformat()
             window = {"from": lo_s, "to": hi_s}
-    elif start_date is None and end_date is not None and days_opt is not None:
-        hi = _parse_date(end_date)
-        lo = hi - timedelta(days=days_opt - 1)
-        lo_s, hi_s = lo.isoformat(), hi.isoformat()
-        window = {"from": lo_s, "to": hi_s}
-    else:
-        lo = _parse_date(start_date) if start_date is not None else date(1900, 1, 1)
-        hi = _parse_date(end_date) if end_date is not None else data.as_of
-        if start_date is not None and days_opt is not None:
-            notes.append("Explicit start_date was provided; ignored last_days.")
-        if lo > hi:
-            lo, hi = hi, lo
-            notes.append("start_date was after end_date; dates were swapped.")
-        lo_s, hi_s = lo.isoformat(), hi.isoformat()
-        window = {"from": lo_s if start_date is not None else None, "to": hi_s}
+        else:
+            lo = _parse_date(start_date) if start_date is not None else date(1900, 1, 1)
+            hi = _parse_date(end_date) if end_date is not None else data.as_of
+            if start_date is not None and days_opt is not None:
+                notes.append("Explicit start_date was provided; ignored last_days.")
+            if lo > hi:
+                lo, hi = hi, lo
+                notes.append("start_date was after end_date; dates were swapped.")
+            lo_s, hi_s = lo.isoformat(), hi.isoformat()
+            window = {"from": lo_s if start_date is not None else None, "to": hi_s}
+    except OverflowError as exc:
+        raise ValueError("Date range is out of supported bounds") from exc
 
     raw_query = (query or "").strip().lower()
     tokens = [t for t in re.split(r"[\s,;:/_-]+", raw_query) if t]

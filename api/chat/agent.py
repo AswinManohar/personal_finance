@@ -7,6 +7,7 @@ from typing import Literal, Optional, Sequence, Union
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.usage import UsageLimits
 
 from api.chat import analytics as _analytics
 from api.chat.analytics import HouseholdFinanceData
@@ -104,7 +105,7 @@ def query_spending(
             group_by=group_by,
             include_recurring=include_recurring,
         )
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         return {"error": str(exc)}
 
 
@@ -141,7 +142,7 @@ def search_expenses(
             include_recurring=include_recurring,
             limit=limit,
         )
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         return {"error": str(exc)}
 
 
@@ -170,7 +171,7 @@ def compare_owners(
             category=category,
             include_recurring=include_recurring,
         )
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         return {"error": str(exc)}
 
 
@@ -184,7 +185,7 @@ def get_monthly_budget(
     ctx.deps.tools_used.append("get_monthly_budget")
     try:
         return _analytics.get_monthly_budget(ctx.deps.data, year=year, month=month)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         return {"error": str(exc)}
 
 
@@ -197,7 +198,7 @@ def get_recurring_and_subscriptions(
     ctx.deps.tools_used.append("get_recurring_and_subscriptions")
     try:
         return _analytics.get_recurring_and_subscriptions(ctx.deps.data, owner=owner)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         return {"error": str(exc)}
 
 
@@ -205,7 +206,10 @@ def get_recurring_and_subscriptions(
 def get_financial_overview(ctx: RunContext[ChatDeps]) -> dict:
     """Return full household overview: income, assets, stocks, portfolio, loans, net worth, emergency fund, runway, goal, FIRE, and savings history."""
     ctx.deps.tools_used.append("get_financial_overview")
-    return _analytics.get_financial_overview(ctx.deps.data)
+    try:
+        return _analytics.get_financial_overview(ctx.deps.data)
+    except (ValueError, OverflowError) as exc:
+        return {"error": str(exc)}
 
 
 @finance_chat_agent.tool
@@ -224,7 +228,7 @@ def forecast_expenses(
             lookback_months=lookback_months,
             owner=owner,
         )
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         return {"error": str(exc)}
 
 
@@ -260,6 +264,7 @@ async def ask_finance_agent(
         message,
         deps=deps,
         message_history=model_history if model_history else None,
+        usage_limits=UsageLimits(request_limit=10, tool_calls_limit=16),
     )
     deduped_tools = list(dict.fromkeys(deps.tools_used))
     return ChatAnswer(

@@ -461,6 +461,37 @@ def test_chat_ask_compare_owners_invalid_last_days_returns_error_dict(app_and_cl
     assert "last_days" in tool_returns[0]["error"]
 
 
+def test_chat_ask_huge_last_days_returns_clean_error_not_503(app_and_client):
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+
+    _app, client = app_and_client
+    tool_returns: list[object] = []
+
+    def call_with_huge_last_days(messages, info: AgentInfo):
+        for msg in messages:
+            for part in msg.parts:
+                if isinstance(part, ToolReturnPart) and part.tool_name == "query_spending":
+                    tool_returns.append(part.content)
+        if not tool_returns:
+            return ModelResponse(
+                parts=[ToolCallPart(tool_name="query_spending", args={"last_days": 10**9})]
+            )
+        return ModelResponse(parts=[TextPart(content="Handled huge last_days cleanly.")])
+
+    with finance_chat_agent.override(model=FunctionModel(call_with_huge_last_days)):
+        resp = client.post(
+            "/api/chat/ask",
+            json={"message": "Spending over the last billion days"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["reply"] == "Handled huge last_days cleanly."
+    assert len(tool_returns) == 1
+    assert isinstance(tool_returns[0], dict)
+    assert "error" in tool_returns[0]
+    assert "last_days" in tool_returns[0]["error"]
+
+
 def test_chat_ask_instructions_exclude_recurring_and_subscriptions_for_overspending(app_and_client):
     from pydantic_ai.messages import ModelResponse, TextPart
 

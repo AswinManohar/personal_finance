@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import codecs
 from dataclasses import dataclass
+from email.utils import parseaddr
 import math
 import re
 from typing import Any, Literal, Optional
@@ -179,7 +180,7 @@ def parse_kontowecker_email(
     Returns `None` when the envelope gate does not match (not a transaction alert),
     or a list (possibly empty) when the mail passed the envelope gate.
     """
-    if KONTOWECKER_SENDER not in sender.lower():
+    if parseaddr(sender)[1].strip().lower() != KONTOWECKER_SENDER:
         return None
 
     subject_match = _SUBJECT_PATTERN.search(subject)

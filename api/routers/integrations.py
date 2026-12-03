@@ -74,6 +74,8 @@ def _encode_cursor(value: Optional[str], last_id: Optional[str] = None) -> Optio
 
 
 _CURSOR_RE = re.compile(r"^[A-Za-z0-9_=-]+$")
+_CURSOR_TS_FORBIDDEN_RE = re.compile(r'["\',()\s]')
+_CURSOR_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
 def _decode_cursor(cursor: Optional[str]) -> Optional[tuple]:
@@ -83,7 +85,7 @@ def _decode_cursor(cursor: Optional[str]) -> Optional[tuple]:
         return None
     # urlsafe_b64decode silently drops out-of-alphabet bytes, so validate first
     # to reject obviously bogus cursors instead of querying on garbage.
-    if not _CURSOR_RE.match(cursor):
+    if not _CURSOR_RE.fullmatch(cursor):
         raise HTTPException(status_code=400, detail="Malformed `since` cursor")
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
@@ -91,7 +93,17 @@ def _decode_cursor(cursor: Optional[str]) -> Optional[tuple]:
     except (binascii.Error, UnicodeDecodeError, ValueError):
         raise HTTPException(status_code=400, detail="Malformed `since` cursor")
     ts, sep, last_id = raw.partition("|")
-    return (ts, last_id if sep else None)
+    if not ts or _CURSOR_TS_FORBIDDEN_RE.search(ts):
+        raise HTTPException(status_code=400, detail="Malformed `since` cursor")
+    try:
+        datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Malformed `since` cursor")
+    if sep:
+        if not _CURSOR_ID_RE.fullmatch(last_id):
+            raise HTTPException(status_code=400, detail="Malformed `since` cursor")
+        return (ts, last_id)
+    return (ts, None)
 
 
 def _apply_since(query, sort_key: str, since_value: Optional[tuple]):

@@ -10,6 +10,10 @@ import time
 from typing import Any, Optional
 
 from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+_OAUTH_STATE_HKDF_INFO = b"cashflow-gmail-oauth-state-v1"
 
 
 class GmailConfigError(Exception):
@@ -59,9 +63,33 @@ def _b64url_decode(encoded: str) -> bytes:
     return base64.urlsafe_b64decode(encoded + padding)
 
 
+def _derive_oauth_state_key(key: str) -> bytes:
+    """Derive a dedicated 32-byte HMAC signing key for OAuth state via HKDF-SHA256.
+
+    Uses `GMAIL_OAUTH_STATE_SECRET` when configured, otherwise derives a
+    domain-separated subkey from `key` so the raw Fernet key is never reused
+    directly in HMAC.
+    """
+    env_secret = os.getenv("GMAIL_OAUTH_STATE_SECRET", "").strip()
+    if env_secret:
+        material = env_secret.encode("utf-8")
+    else:
+        if not isinstance(key, str) or not key.strip():
+            raise GmailConfigError("Signing key is missing or empty.")
+        material = key.strip().encode("utf-8")
+    hkdf = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=_OAUTH_STATE_HKDF_INFO,
+    )
+    return hkdf.derive(material)
+
+
 def _hmac_signature(encoded_payload: str, key: str) -> str:
+    signing_key = _derive_oauth_state_key(key)
     digest = hmac.new(
-        key.strip().encode("utf-8"),
+        signing_key,
         encoded_payload.encode("ascii"),
         hashlib.sha256,
     ).digest()
@@ -70,8 +98,6 @@ def _hmac_signature(encoded_payload: str, key: str) -> str:
 
 def sign_oauth_state(payload: dict[str, Any], key: str) -> str:
     """Sign an OAuth state payload with HMAC-SHA256 and an `iat` timestamp."""
-    if not isinstance(key, str) or not key.strip():
-        raise GmailConfigError("Signing key is missing or empty.")
     body = dict(payload)
     body.setdefault("iat", int(time.time()))
     raw_json = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
@@ -86,8 +112,7 @@ def verify_oauth_state(
     max_age_seconds: int = 600,
 ) -> dict[str, Any]:
     """Verify HMAC-SHA256 signature and `iat` freshness of an OAuth state token."""
-    if not isinstance(key, str) or not key.strip():
-        raise GmailConfigError("Signing key is missing or empty.")
+    _derive_oauth_state_key(key)
     if not isinstance(state, str) or "." not in state:
         raise ValueError("Malformed OAuth state.")
 

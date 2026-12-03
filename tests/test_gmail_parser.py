@@ -215,6 +215,29 @@ def test_parse_kontowecker_real_message_and_excludes_neuer_saldo():
 def test_parse_kontowecker_envelope_and_counterparty_colon():
     assert parse_kontowecker_email("phish@example.com", SUBJECT_ONE, REAL_BODY_DECODED) is None
     assert (
+        parse_kontowecker_email(
+            "noreply@kontowecker.de <attacker@evil.com>",
+            SUBJECT_ONE,
+            REAL_BODY_DECODED,
+        )
+        is None
+    )
+    assert (
+        parse_kontowecker_email(
+            "noreply@kontowecker.de.evil.com",
+            SUBJECT_ONE,
+            REAL_BODY_DECODED,
+        )
+        is None
+    )
+    valid_display = parse_kontowecker_email(
+        "Sparkasse Kontowecker <noreply@kontowecker.de>",
+        SUBJECT_ONE,
+        REAL_BODY_DECODED,
+    )
+    assert valid_display is not None
+    assert len(valid_display) == 1
+    assert (
         parse_kontowecker_email(KONTOWECKER_SENDER, "Ihr Saldowecker: Kontostand", REAL_BODY_DECODED)
         is None
     )

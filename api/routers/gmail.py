@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date as date_type
 import html
+import os
 from typing import Any, AsyncIterator, Literal, NoReturn, Optional
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -178,23 +179,60 @@ def _is_oauth_configured() -> bool:
         return False
 
 
+_DEFAULT_ALLOWED_RETURN_ORIGINS: frozenset[str] = frozenset(
+    {
+        "https://web-production-5ebee.up.railway.app",
+        "https://localhost",
+        "capacitor://localhost",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    }
+)
+
+
+def _allowed_return_origins() -> set[str]:
+    origins = set(_DEFAULT_ALLOWED_RETURN_ORIGINS)
+    extra = os.getenv("ALLOWED_OAUTH_RETURN_ORIGINS", "")
+    for item in extra.split(","):
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        parsed = urlparse(cleaned)
+        if parsed.scheme and parsed.netloc:
+            origins.add(f"{parsed.scheme}://{parsed.netloc}".lower())
+    redirect_uri = os.getenv("GOOGLE_OAUTH_REDIRECT_URI", "").strip()
+    if redirect_uri:
+        parsed = urlparse(redirect_uri)
+        if parsed.scheme and parsed.netloc:
+            origins.add(f"{parsed.scheme}://{parsed.netloc}".lower())
+    return origins
+
+
+def _check_return_to(candidate: str) -> Optional[str]:
+    if "\r" in candidate or "\n" in candidate:
+        return "return_to contains invalid characters."
+    parsed = urlparse(candidate)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return "return_to must be an absolute http:// or https:// URL."
+    if parsed.username is not None or parsed.password is not None:
+        return "return_to must not include credentials."
+    origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+    if origin not in _allowed_return_origins():
+        return "return_to origin is not allowed."
+    return None
+
+
 def _validate_return_to(return_to: Optional[str]) -> str:
     if not return_to or not return_to.strip():
         return ""
     candidate = return_to.strip()
-    if "\r" in candidate or "\n" in candidate:
+    error_message = _check_return_to(candidate)
+    if error_message is not None:
         raise HTTPException(
             status_code=400,
-            detail={"code": "INVALID_RETURN_TO", "message": "return_to contains invalid characters."},
-        )
-    parsed = urlparse(candidate)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "code": "INVALID_RETURN_TO",
-                "message": "return_to must be an absolute http:// or https:// URL.",
-            },
+            detail={"code": "INVALID_RETURN_TO", "message": error_message},
         )
     return candidate
 
@@ -203,10 +241,7 @@ def _safe_return_to_or_empty(raw: Any) -> str:
     if not isinstance(raw, str) or not raw.strip():
         return ""
     candidate = raw.strip()
-    if "\r" in candidate or "\n" in candidate:
-        return ""
-    parsed = urlparse(candidate)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if _check_return_to(candidate) is not None:
         return ""
     return candidate
 
