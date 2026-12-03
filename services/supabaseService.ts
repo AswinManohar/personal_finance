@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { Expense, SavingsHistoryRecord, IncomeState, PortfolioAsset, Stock } from '../types';
 import { newId } from '../utils/id';
 import { DatedRow, resolveExpenseDate, todayYmd } from '../utils/expenseDate';
+import { normaliseIncomingEntries } from '../utils/finance';
 // SHA-256 with a software fallback: crypto.subtle is secure-context-only, so
 // token generation threw over a plain-HTTP origin.
 import { sha256Hex } from '../utils/sha256';
@@ -417,14 +418,24 @@ export const pullFromCloud = async (userKey: string) => {
     });
 
     // Reconstruct income state
+    const blobEntries = normaliseIncomingEntries(mainBlob.income?.entries);
     let income: IncomeState = { salaryMe: 0, salaryPartner: 0 };
     if (incomeRes.data?.[0] && (parseFloat(incomeRes.data[0].salary_me) > 0 || parseFloat(incomeRes.data[0].salary_partner) > 0)) {
       income = {
         salaryMe: parseFloat(incomeRes.data[0].salary_me) || 0,
-        salaryPartner: parseFloat(incomeRes.data[0].salary_partner) || 0
+        salaryPartner: parseFloat(incomeRes.data[0].salary_partner) || 0,
+        ...(blobEntries.length > 0 ? { entries: blobEntries } : {})
       };
     } else if (mainBlob.income) {
-      income = mainBlob.income;
+      income = {
+        ...mainBlob.income,
+        ...(blobEntries.length > 0 ? { entries: blobEntries } : {})
+      };
+      if (blobEntries.length === 0) {
+        delete income.entries;
+      }
+    } else if (blobEntries.length > 0) {
+      income = { salaryMe: 0, salaryPartner: 0, entries: blobEntries };
     }
 
     // A failed tombstone read is not fatal: the caller merges conservatively and

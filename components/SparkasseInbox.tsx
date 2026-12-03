@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Mail } from 'lucide-react';
-import { Expense, ExpenseOwner } from '../types';
+import { Expense, ExpenseOwner, IncomingEntry } from '../types';
 import { isAddable } from '../utils/sparkasseEmail';
 import { authorize, isAuthorized, readConnectedEmail } from '../services/gmailAuth';
 import {
@@ -33,7 +33,8 @@ const isSuspiciousStatus = (status: SparkasseStatus): boolean =>
 
 export const SparkasseInbox: React.FC<{
   onAddExpense: (expense: Expense) => Promise<void>;
-}> = ({ onAddExpense }) => {
+  onAddIncoming?: (entry: IncomingEntry) => Promise<void>;
+}> = ({ onAddExpense, onAddIncoming }) => {
   const [pending, setPending] = useState<SparkasseItem[]>(() => readSparkassePending());
   const [meStatus, setMeStatus] = useState<SparkasseStatus>(() =>
     readSparkasseOwnerStatus('me'),
@@ -102,6 +103,13 @@ export const SparkasseInbox: React.FC<{
 
   const confirm = async (item: SparkasseItem, expense: Expense) => {
     await onAddExpense(expense);
+    setPending(resolveSparkasseItem(item.key));
+    setReviewing(null);
+  };
+
+  const confirmIncoming = async (item: SparkasseItem, entry: IncomingEntry) => {
+    if (!onAddIncoming) return;
+    await onAddIncoming(entry);
     setPending(resolveSparkasseItem(item.key));
     setReviewing(null);
   };
@@ -238,7 +246,7 @@ export const SparkasseInbox: React.FC<{
                         {item.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
                         <Pill tone="neutral">{relativeTime(item.postedAt)}</Pill>
                         {item.line.kind === 'incoming' && (
-                          <Pill tone="tertiary">Geldeingang</Pill>
+                          <Pill tone="positive">Geldeingang</Pill>
                         )}
                         {item.line.kind === 'settlement' && (
                           <Pill tone="tertiary">Kartenabrechnung</Pill>
@@ -246,9 +254,10 @@ export const SparkasseInbox: React.FC<{
                         {item.line.kind === 'flagged' && (
                           <Pill tone="negative">bitte prüfen</Pill>
                         )}
-                        {!isAddable(item.line.kind) && (
-                          <Pill tone="neutral">keine Ausgabe</Pill>
-                        )}
+                        {!isAddable(item.line.kind) &&
+                          !(item.line.kind === 'incoming' && onAddIncoming) && (
+                            <Pill tone="neutral">keine Ausgabe</Pill>
+                          )}
                       </span>
                     </button>
                     <span className="text-[14px] font-medium tabular-nums text-[#0B0B0C] flex-none">
@@ -268,6 +277,9 @@ export const SparkasseInbox: React.FC<{
           onCancel={() => setReviewing(null)}
           onDismiss={() => dismiss(reviewing.key)}
           onConfirm={expense => confirm(reviewing, expense)}
+          onAddIncoming={
+            onAddIncoming ? entry => confirmIncoming(reviewing, entry) : undefined
+          }
         />
       )}
     </>

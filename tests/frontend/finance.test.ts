@@ -6,6 +6,7 @@ import {
   remainingBalance, currentBalance,
   assetBreakdown, totalAssets, goalSavings, ALL_GOAL_SOURCES,
   fundContributedInMonth, monthBudget, fmtEuro, normaliseContributions,
+  normaliseIncomingEntries, incomingInMonth, monthlyIncomingTotal, monthlySavingsFromUnspent,
 } from '../../utils/finance';
 
 const exp = (over: Partial<Expense>): Expense => ({
@@ -281,5 +282,84 @@ describe('normaliseContributions', () => {
   it('returns an empty log for a missing or malformed field', () => {
     expect(normaliseContributions(undefined)).toEqual([]);
     expect(normaliseContributions('nope')).toEqual([]);
+  });
+});
+
+describe('normaliseIncomingEntries', () => {
+  it('keeps entries with positive finite amount and non-empty date, coercing owner', () => {
+    const out = normaliseIncomingEntries([
+      { id: '1', name: 'Bonus', amount: '500.5', date: '2026-09-10', source: 'Sparkasse', owner: 'partner' },
+      { id: '2', name: 'Refund', amount: 42, date: '2026-09-12', owner: 'unknown' },
+      { id: '3', name: 'Zero', amount: 0, date: '2026-09-12' },
+      { id: '4', name: 'Negative', amount: -20, date: '2026-09-12' },
+      { id: '5', name: 'BadDate', amount: 100, date: '' },
+      { id: '6', name: 'NaNAmt', amount: 'abc', date: '2026-09-12' },
+      null,
+      'invalid',
+    ]);
+    expect(out).toEqual([
+      { id: '1', name: 'Bonus', amount: 500.5, date: '2026-09-10', source: 'Sparkasse', owner: 'partner' },
+      { id: '2', name: 'Refund', amount: 42, date: '2026-09-12', owner: 'me' },
+    ]);
+  });
+
+  it('returns empty array for non-array inputs', () => {
+    expect(normaliseIncomingEntries(undefined)).toEqual([]);
+    expect(normaliseIncomingEntries({})).toEqual([]);
+  });
+});
+
+describe('incomingInMonth and monthlyIncomingTotal', () => {
+  const NOW = new Date(2026, 8, 15, 12); // 2026-09-15
+  const entries = [
+    { id: 'a', name: 'Tax refund', amount: 300, date: '2026-09-04', owner: 'me' as const },
+    { id: 'b', name: 'Freelance', amount: 450, date: '2026-09-11', owner: 'partner' as const },
+    { id: 'c', name: 'Old bonus', amount: 900, date: '2026-08-29', owner: 'me' as const },
+  ];
+
+  it('sums incoming entries dated in the current month and respects ownerFilter', () => {
+    expect(incomingInMonth(entries, NOW)).toBe(750);
+    expect(incomingInMonth(entries, NOW, 'me')).toBe(300);
+    expect(incomingInMonth(entries, NOW, 'partner')).toBe(450);
+    expect(incomingInMonth(undefined, NOW)).toBe(0);
+  });
+
+  it('adds base salary and current-month incoming entries per owner filter', () => {
+    const income = { salaryMe: 4000, salaryPartner: 2500, entries };
+    expect(monthlyIncomingTotal(income, NOW, 'all')).toBe(7250);
+    expect(monthlyIncomingTotal(income, NOW, 'me')).toBe(4300);
+    expect(monthlyIncomingTotal(income, NOW, 'partner')).toBe(2950);
+    expect(monthlyIncomingTotal(undefined, NOW)).toBe(0);
+  });
+});
+
+describe('monthlySavingsFromUnspent', () => {
+  it('computes auto-saved amount and rounded savings rate when under budget', () => {
+    expect(monthlySavingsFromUnspent(5000, 3250)).toEqual({
+      saved: 1750,
+      over: 0,
+      savingsRatePct: 35,
+    });
+  });
+
+  it('reports overrun and negative savings rate when spent exceeds incoming', () => {
+    expect(monthlySavingsFromUnspent(2000, 2500)).toEqual({
+      saved: 0,
+      over: 500,
+      savingsRatePct: -25,
+    });
+  });
+
+  it('returns null savings rate when incoming is zero or invalid', () => {
+    expect(monthlySavingsFromUnspent(0, 400)).toEqual({
+      saved: 0,
+      over: 400,
+      savingsRatePct: null,
+    });
+    expect(monthlySavingsFromUnspent(NaN, NaN)).toEqual({
+      saved: 0,
+      over: 0,
+      savingsRatePct: null,
+    });
   });
 });

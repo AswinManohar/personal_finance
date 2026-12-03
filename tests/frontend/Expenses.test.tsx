@@ -570,4 +570,74 @@ describe('Monthly incoming cash and per-person salaries', () => {
     expect(screen.getByTestId('month-incoming-cash').textContent).toBe('€4,500.00');
     expect(screen.getByTestId('month-remaining-cash').textContent).toBe('€3,500.00');
   });
+
+  it('logs a manual incoming entry, increases incoming cash & auto-saved amount, syncs entries, and updates on delete', async () => {
+    const user = userEvent.setup();
+    const onSync = vi.fn().mockResolvedValue(undefined);
+    const now = new Date();
+
+    render(
+      <Harness
+        initial={[
+          {
+            id: 'rent',
+            name: 'Rent',
+            amount: 1000,
+            category: ExpenseCategory.HOUSING,
+            isRecurring: true,
+            recurringFrequency: 'monthly',
+            date: localYmd(now),
+            owner: 'me',
+          },
+        ]}
+        initialIncome={{ salaryMe: 3000, salaryPartner: 1000 }}
+        onSync={onSync}
+      />,
+    );
+
+    // Baseline: €4,000 incoming - €1,000 spent = €3,000 auto-saved (75% saved)
+    expect(screen.getByTestId('month-incoming-cash').textContent).toBe('€4,000.00');
+    expect(screen.getByTestId('month-remaining-cash').textContent).toBe('€3,000.00');
+    expect(screen.getByText('75% saved')).toBeInTheDocument();
+
+    const dialog = await openLogSheet(user);
+    const typeGroup = within(dialog).getByRole('group', { name: 'Entry type' });
+    await user.click(within(typeGroup).getByRole('button', { name: 'Incoming' }));
+
+    // Expense-only controls are hidden when logging incoming cash
+    expect(within(dialog).queryByRole('group', { name: 'Category' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('switch', { name: 'Recurring monthly' })).not.toBeInTheDocument();
+
+    await user.type(within(dialog).getByLabelText('Amount'), '500');
+    await user.type(within(dialog).getByLabelText('Description'), 'Tax refund');
+    await user.type(within(dialog).getByLabelText('Source'), 'Finanzamt');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    expect(screen.queryByRole('dialog', { name: 'Log expense' })).not.toBeInTheDocument();
+
+    // Incoming cash becomes €4,500.00 and auto-saved becomes €3,500.00
+    expect(screen.getByTestId('month-incoming-cash').textContent).toBe('€4,500.00');
+    expect(screen.getByTestId('month-remaining-cash').textContent).toBe('€3,500.00');
+    expect(screen.getByText('Tax refund')).toBeInTheDocument();
+    expect(screen.getByText('+€500.00')).toBeInTheDocument();
+
+    expect(onSync).toHaveBeenCalledOnce();
+    const syncedIncome = onSync.mock.calls[0][0].income;
+    expect(syncedIncome.salaryMe).toBe(3000);
+    expect(syncedIncome.salaryPartner).toBe(1000);
+    expect(syncedIncome.entries).toHaveLength(1);
+    expect(syncedIncome.entries[0]).toMatchObject({
+      name: 'Tax refund',
+      amount: 500,
+      source: 'Finanzamt',
+      owner: 'me',
+    });
+
+    // Deleting the incoming entry immediately restores incoming cash and auto-saved totals
+    await user.click(screen.getByRole('button', { name: 'Delete incoming Tax refund' }));
+    expect(screen.getByTestId('month-incoming-cash').textContent).toBe('€4,000.00');
+    expect(screen.getByTestId('month-remaining-cash').textContent).toBe('€3,000.00');
+    expect(screen.queryByText('Tax refund')).not.toBeInTheDocument();
+    expect(onSync.mock.calls.at(-1)![0].income.entries).toEqual([]);
+  });
 });

@@ -315,4 +315,72 @@ describe('SparkasseInbox', () => {
     await waitFor(() => expect(onAddExpense).toHaveBeenCalledOnce());
     expect(onAddExpense.mock.calls[0][0]).toMatchObject({ amount: 12.5 });
   });
+
+  it('approves an incoming GELDEINGANG capture via Als Einnahme speichern when onAddIncoming is provided, while keeping settlement read-only', async () => {
+    const incomingItem = item({
+      key: 'gmail:inc1#0',
+      owner: 'partner',
+      line: {
+        kind: 'incoming',
+        counterparty: 'FINANZAMT',
+        amount: 640.5,
+        raw: 'GELDEINGANG FINANZAMT: +640,50 EUR',
+      },
+    });
+    const settlementItem = item({
+      key: 'gmail:set1#0',
+      line: {
+        kind: 'settlement',
+        counterparty: 'ADVANZIA BANK S.A.',
+        amount: 487.32,
+        raw: 'ADVANZIA BANK S.A.: -487,32 EUR',
+      },
+    });
+    readSparkassePending.mockReturnValue([incomingItem, settlementItem]);
+    resolveSparkasseItem.mockReturnValue([settlementItem]);
+
+    const onAddExpense = vi.fn().mockResolvedValue(undefined);
+    const onAddIncoming = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+
+    render(
+      <SparkasseInbox
+        onAddExpense={onAddExpense}
+        onAddIncoming={onAddIncoming}
+      />,
+    );
+
+    const incomingBtn = await screen.findByRole('button', { name: /FINANZAMT/i });
+    expect(within(incomingBtn).getByText('Geldeingang')).toBeInTheDocument();
+    expect(within(incomingBtn).queryByText('keine Ausgabe')).not.toBeInTheDocument();
+
+    await user.click(incomingBtn);
+    const dialog = screen.getByRole('dialog', { name: 'Geldeingang prüfen' });
+    expect(within(dialog).getByText(/wird deinem monatlichen Einkommen hinzugefügt/i)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /Hinzufügen/i })).not.toBeInTheDocument();
+
+    const receivedBy = within(dialog).getByRole('group', { name: 'Received by' });
+    expect(within(receivedBy).getByRole('button', { name: 'Partner' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: 'Als Einnahme speichern' }));
+
+    await waitFor(() => expect(onAddIncoming).toHaveBeenCalledOnce());
+    expect(onAddExpense).not.toHaveBeenCalled();
+    expect(onAddIncoming.mock.calls[0][0]).toMatchObject({
+      name: 'FINANZAMT',
+      amount: 640.5,
+      source: 'Sparkasse',
+      owner: 'partner',
+    });
+    expect(resolveSparkasseItem).toHaveBeenCalledWith('gmail:inc1#0');
+
+    // Settlement item still has no save control at all
+    await user.click(screen.getByRole('button', { name: /ADVANZIA/i }));
+    const settlementDialog = screen.getByRole('dialog', { name: 'Nur zur Information' });
+    expect(within(settlementDialog).queryByRole('button', { name: /Hinzufügen/i })).not.toBeInTheDocument();
+    expect(within(settlementDialog).queryByRole('button', { name: /Als Einnahme speichern/i })).not.toBeInTheDocument();
+  });
 });

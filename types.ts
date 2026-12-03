@@ -31,9 +31,19 @@ export enum ExpenseCategory {
   OTHER = 'Other'
 }
 
+export interface IncomingEntry {
+  id: string;
+  name: string;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  source?: string;
+  owner?: ExpenseOwner;
+}
+
 export interface IncomeState {
   salaryMe: number;
   salaryPartner: number;
+  entries?: IncomingEntry[];
 }
 
 export interface InvestmentState {

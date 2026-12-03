@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { ActiveTab, EmergencyFundContribution, EmergencyFundState, Expense, IncomeState } from '../types';
-import { fmtEuro, fundContributedInMonth, monthBudget, num } from '../utils/finance';
+import { fmtEuro, fundContributedInMonth, monthBudget, monthlyIncomingTotal, num } from '../utils/finance';
 import { monthSpend } from '../utils/expenseSummary';
 import { inRange, localYmd, monthBounds, todayYmd } from '../utils/expenseDate';
 import { newId } from '../utils/id';
@@ -54,7 +54,7 @@ export const MonthBudgetCard: React.FC<MonthBudgetCardProps> = ({
   const today = useToday();
   const [addAmount, setAddAmount] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
-  const monthIncome = num(income.salaryMe) + num(income.salaryPartner);
+  const monthIncome = monthlyIncomingTotal(income, today);
 
   const budget = useMemo(
     () => monthBudget({

@@ -6,12 +6,19 @@ import {
   ExpenseCategory,
   ExpenseOwner,
   IncomeState,
+  IncomingEntry,
   RecurringFrequency,
 } from '../types';
 import { ChipGroup, FormError, Pill, Select } from './ui';
 import { newId } from '../utils/id';
 import { inRange, localYmd, monthBounds, todayYmd } from '../utils/expenseDate';
-import { monthlyAmount, num } from '../utils/finance';
+import {
+  incomingInMonth,
+  monthlyAmount,
+  monthlyIncomingTotal,
+  monthlySavingsFromUnspent,
+  num,
+} from '../utils/finance';
 import {
   categoryTotals,
   monthlyTotal,
@@ -66,6 +73,12 @@ const SPAN_OPTIONS: { value: TimeSpan; label: string }[] = [
 ];
 
 type OwnerFilter = 'all' | ExpenseOwner;
+type LogEntryType = 'expense' | 'incoming';
+
+const ENTRY_TYPE_OPTIONS: { value: LogEntryType; label: string }[] = [
+  { value: 'expense', label: 'Expense' },
+  { value: 'incoming', label: 'Incoming' },
+];
 
 const OWNER_OPTIONS: { value: ExpenseOwner; label: string }[] = [
   { value: 'me', label: 'Me' },
@@ -84,7 +97,7 @@ const matchesOwner = (expense: Expense, filter: OwnerFilter): boolean =>
 const formatEuro = (amount: number): string =>
   `€${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const byDateDesc = (a: Expense, b: Expense): number =>
+const byDateDesc = (a: { date: string }, b: { date: string }): number =>
   a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
 
 const RecurringRow: React.FC<{
@@ -164,6 +177,7 @@ export const Expenses: React.FC<ExpensesProps> = ({
   onCaptureFocusHandled,
 }) => {
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [entryType, setEntryType] = useState<LogEntryType>('expense');
   const [editingSalaries, setEditingSalaries] = useState(false);
   const [salaryMeDraft, setSalaryMeDraft] = useState('');
   const [salaryPartnerDraft, setSalaryPartnerDraft] = useState('');
@@ -171,6 +185,7 @@ export const Expenses: React.FC<ExpensesProps> = ({
   const [newAmount, setNewAmount] = useState('');
   const [newCategory, setNewCategory] = useState<ExpenseCategory>(ExpenseCategory.FOOD);
   const [newVendor, setNewVendor] = useState('');
+  const [newSource, setNewSource] = useState('');
   const [newDate, setNewDate] = useState(() => todayYmd());
   const [newOwner, setNewOwner] = useState<ExpenseOwner>('me');
   const [newIsRecurring, setNewIsRecurring] = useState(false);
@@ -196,6 +211,7 @@ export const Expenses: React.FC<ExpensesProps> = ({
   }, [today]);
 
   const openSheet = () => {
+    setEntryType('expense');
     setFormError(null);
     setNewDate(todayYmd());
     setSheetOpen(true);
@@ -222,6 +238,32 @@ export const Expenses: React.FC<ExpensesProps> = ({
     });
   };
 
+  const handleAddIncoming = async (entry: IncomingEntry) => {
+    const nextEntries = [entry, ...(income.entries ?? [])].sort(byDateDesc);
+    const nextIncome: IncomeState = {
+      salaryMe: num(income?.salaryMe),
+      salaryPartner: num(income?.salaryPartner),
+      entries: nextEntries,
+    };
+    setIncome(nextIncome);
+    if (onSync) {
+      await onSync({ income: nextIncome });
+    }
+  };
+
+  const handleDeleteIncoming = async (id: string) => {
+    const nextEntries = (income.entries ?? []).filter(entry => entry.id !== id);
+    const nextIncome: IncomeState = {
+      salaryMe: num(income?.salaryMe),
+      salaryPartner: num(income?.salaryPartner),
+      entries: nextEntries,
+    };
+    setIncome(nextIncome);
+    if (onSync) {
+      await onSync({ income: nextIncome });
+    }
+  };
+
   const handleAdd = async () => {
     const amount = parseFloat(newAmount);
     if (!newAmount || Number.isNaN(amount) || amount <= 0) {
@@ -233,6 +275,26 @@ export const Expenses: React.FC<ExpensesProps> = ({
       return;
     }
     setFormError(null);
+
+    if (entryType === 'incoming') {
+      const entry: IncomingEntry = {
+        id: newId(),
+        name: newName.trim(),
+        amount,
+        date: newDate,
+        ...(newSource.trim() ? { source: newSource.trim() } : {}),
+        owner: newOwner,
+      };
+      setNewName('');
+      setNewAmount('');
+      setNewSource('');
+      setNewDate(todayYmd());
+      setNewOwner('me');
+      setEntryType('expense');
+      setSheetOpen(false);
+      await handleAddIncoming(entry);
+      return;
+    }
 
     const newExpense: Expense = {
       id: newId(),
@@ -357,12 +419,24 @@ export const Expenses: React.FC<ExpensesProps> = ({
   const salaryMe = num(income?.salaryMe);
   const salaryPartner = num(income?.salaryPartner);
   const totalHouseholdSalary = salaryMe + salaryPartner;
-  const scopedIncomingCash =
-    ownerFilter === 'me'
-      ? salaryMe
-      : ownerFilter === 'partner'
-        ? salaryPartner
-        : totalHouseholdSalary;
+
+  const extraIncomingEntries = useMemo(() => {
+    const { lo, hi } = monthBounds(today);
+    return (income?.entries ?? [])
+      .filter(
+        entry =>
+          inRange(entry.date, lo, hi) &&
+          (ownerFilter === 'all' || (entry.owner ?? 'me') === ownerFilter),
+      )
+      .sort(byDateDesc);
+  }, [income?.entries, today, ownerFilter]);
+
+  const extraIncomingTotal = useMemo(
+    () => incomingInMonth(income?.entries, today, ownerFilter),
+    [income?.entries, today, ownerFilter],
+  );
+
+  const scopedIncomingCash = monthlyIncomingTotal(income, today, ownerFilter);
 
   const currentMonthOneOffTotal = useMemo(() => {
     const { lo, hi } = monthBounds(today);
@@ -373,7 +447,11 @@ export const Expenses: React.FC<ExpensesProps> = ({
 
   const currentMonthRecurringTotal = recurringMonthlyTotal + subscriptionsMonthlyTotal;
   const currentMonthSpentTotal = currentMonthOneOffTotal + currentMonthRecurringTotal;
-  const currentMonthRemaining = scopedIncomingCash - currentMonthSpentTotal;
+  const {
+    saved: autoSaved,
+    over: overBy,
+    savingsRatePct,
+  } = monthlySavingsFromUnspent(scopedIncomingCash, currentMonthSpentTotal);
   const currentMonthPct =
     scopedIncomingCash > 0
       ? Math.min(100, Math.max(0, (currentMonthSpentTotal / scopedIncomingCash) * 100))
@@ -393,6 +471,7 @@ export const Expenses: React.FC<ExpensesProps> = ({
     const nextIncome: IncomeState = {
       salaryMe: Number.isFinite(parsedMe) && parsedMe >= 0 ? parsedMe : 0,
       salaryPartner: Number.isFinite(parsedPartner) && parsedPartner >= 0 ? parsedPartner : 0,
+      ...(income.entries && income.entries.length > 0 ? { entries: income.entries } : {}),
     };
     setIncome(nextIncome);
     setEditingSalaries(false);
@@ -444,8 +523,14 @@ export const Expenses: React.FC<ExpensesProps> = ({
           focusKey={captureFocusKey}
           onFocusHandled={onCaptureFocusHandled}
         />
-        <SparkasseInbox onAddExpense={handleAddCaptured} />
-        <HouseholdGmailInbox onAddExpense={handleAddCaptured} />
+        <SparkasseInbox
+          onAddExpense={handleAddCaptured}
+          onAddIncoming={handleAddIncoming}
+        />
+        <HouseholdGmailInbox
+          onAddExpense={handleAddCaptured}
+          onAddIncoming={handleAddIncoming}
+        />
       </div>
 
       <div className="flex flex-col gap-4">
@@ -574,30 +659,40 @@ export const Expenses: React.FC<ExpensesProps> = ({
                 </span>
               </div>
               <div className="flex flex-col items-end gap-0.5">
-                <span className="text-[11px] text-[#71717A]">
-                  {currentMonthRemaining >= 0 ? 'Remaining' : 'Over by'}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-[#71717A]">
+                    {overBy > 0 ? 'Over by' : 'Auto-saved'}
+                  </span>
+                  {autoSaved > 0 && savingsRatePct !== null && (
+                    <Pill tone="positive">{savingsRatePct}% saved</Pill>
+                  )}
+                </div>
                 <span
                   data-testid="month-remaining-cash"
                   className={`text-[20px] font-medium tracking-[-0.02em] tabular-nums ${
-                    currentMonthRemaining >= 0 ? 'text-[#1F8A4C]' : 'text-[#DC2626]'
+                    overBy === 0 ? 'text-[#1F8A4C]' : 'text-[#DC2626]'
                   }`}
                 >
-                  {formatEuro(Math.abs(currentMonthRemaining))}
+                  {formatEuro(overBy > 0 ? overBy : autoSaved)}
                 </span>
               </div>
             </div>
 
-            {ownerFilter === 'all' && (
+            {(ownerFilter === 'all' || extraIncomingTotal > 0) && (
               <span className="text-[12px] text-[#71717A] tabular-nums">
-                Me {formatEuro(salaryMe)} · Partner {formatEuro(salaryPartner)}
+                {ownerFilter === 'all'
+                  ? `Me ${formatEuro(salaryMe)} · Partner ${formatEuro(salaryPartner)}`
+                  : `${ownerFilter === 'me' ? 'Me' : 'Partner'} ${formatEuro(
+                      ownerFilter === 'me' ? salaryMe : salaryPartner,
+                    )}`}
+                {extraIncomingTotal > 0 ? ` · +${formatEuro(extraIncomingTotal)} incoming` : ''}
               </span>
             )}
 
             <div className="h-1.5 w-full rounded-full bg-[#F0F0ED] overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all ${
-                  currentMonthRemaining >= 0 ? 'bg-[#0B0B0C]' : 'bg-[#DC2626]'
+                  overBy === 0 ? 'bg-[#0B0B0C]' : 'bg-[#DC2626]'
                 }`}
                 style={{ width: `${currentMonthPct}%` }}
               />
@@ -606,6 +701,54 @@ export const Expenses: React.FC<ExpensesProps> = ({
             <span className="text-[12px] text-[#71717A] tabular-nums">
               Spent in {currentMonthShort}: {formatEuro(currentMonthSpentTotal)} ({formatEuro(currentMonthRecurringTotal)} recurring · {formatEuro(currentMonthOneOffTotal)} one-off)
             </span>
+
+            {extraIncomingEntries.length > 0 && (
+              <div
+                data-testid="month-incoming-list"
+                className="flex flex-col gap-1 pt-2 border-t border-[#F0F0ED]"
+              >
+                <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#71717A]">
+                  Incoming this month
+                </span>
+                <div className="flex flex-col">
+                  {extraIncomingEntries.map((entry, idx) => (
+                    <div
+                      key={entry.id}
+                      className={`flex items-center justify-between gap-2 py-1.5 group ${
+                        idx > 0 ? 'border-t border-[#F0F0ED]' : ''
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[13px] text-[#0B0B0C] truncate">
+                          {entry.name}
+                        </span>
+                        {entry.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
+                        {entry.source && (
+                          <span className="text-[11px] text-[#A1A1AA] truncate">
+                            · {entry.source}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 flex-none">
+                        <span className="text-[13px] font-medium tabular-nums text-[#1F8A4C]">
+                          +{formatEuro(entry.amount)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleDeleteIncoming(entry.id);
+                          }}
+                          aria-label={`Delete incoming ${entry.name}`}
+                          className="w-7 h-7 flex items-center justify-center rounded-lg text-[#A1A1AA] hover:text-[#DC2626] hover:bg-[rgba(220,38,38,0.06)] transition-colors cursor-pointer"
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         ) : (
           <div className="flex flex-col gap-2">
@@ -847,6 +990,19 @@ export const Expenses: React.FC<ExpensesProps> = ({
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto app-scroll px-5 py-4 flex flex-col gap-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[14px] text-[#0B0B0C]">Entry type</span>
+                    <ChipGroup
+                      aria-label="Entry type"
+                      value={entryType}
+                      onChange={next => {
+                        setEntryType(next);
+                        setFormError(null);
+                      }}
+                      options={ENTRY_TYPE_OPTIONS}
+                    />
+                  </div>
+
                   <div className="flex items-baseline gap-1 border-b border-[#EAEAE7] pb-3">
                     <span className="text-[32px] font-medium text-[#A1A1AA]">€</span>
                     <input
@@ -870,35 +1026,39 @@ export const Expenses: React.FC<ExpensesProps> = ({
                     className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[15px] bg-white text-[#0B0B0C] placeholder:text-[#A1A1AA] outline-none focus:border-[#0B0B0C] focus:ring-0"
                   />
 
-                  <div
-                    role="group"
-                    aria-label="Category"
-                    className="flex flex-wrap gap-2"
-                  >
-                    {Object.values(ExpenseCategory).map(cat => {
-                      const active = newCategory === cat;
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => setNewCategory(cat)}
-                          className={`rounded-full px-3.5 py-[7px] text-[13px] border cursor-pointer transition-colors ${
-                            active
-                              ? 'bg-[#0B0B0C] text-[#FAFAF9] border-[#0B0B0C]'
-                              : 'bg-white text-[#0B0B0C] border-[#E4E4E0] hover:border-[#0B0B0C]'
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {entryType === 'expense' && (
+                    <div
+                      role="group"
+                      aria-label="Category"
+                      className="flex flex-wrap gap-2"
+                    >
+                      {Object.values(ExpenseCategory).map(cat => {
+                        const active = newCategory === cat;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setNewCategory(cat)}
+                            className={`rounded-full px-3.5 py-[7px] text-[13px] border cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#0B0B0C] text-[#FAFAF9] border-[#0B0B0C]'
+                                : 'bg-white text-[#0B0B0C] border-[#E4E4E0] hover:border-[#0B0B0C]'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-[14px] text-[#0B0B0C]">Paid by</span>
+                    <span className="text-[14px] text-[#0B0B0C]">
+                      {entryType === 'incoming' ? 'Received by' : 'Paid by'}
+                    </span>
                     <ChipGroup
-                      aria-label="Paid by"
+                      aria-label={entryType === 'incoming' ? 'Received by' : 'Paid by'}
                       value={newOwner}
                       onChange={setNewOwner}
                       options={OWNER_OPTIONS}
@@ -914,60 +1074,74 @@ export const Expenses: React.FC<ExpensesProps> = ({
                       onChange={e => setNewDate(e.target.value)}
                       className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[13px] bg-white text-[#0B0B0C] tabular-nums outline-none focus:border-[#0B0B0C] focus:ring-0"
                     />
-                    <input
-                      id="expense-vendor"
-                      type="text"
-                      aria-label="Vendor"
-                      placeholder="Vendor (optional)"
-                      value={newVendor}
-                      onChange={e => setNewVendor(e.target.value)}
-                      className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[13px] bg-white text-[#0B0B0C] placeholder:text-[#A1A1AA] outline-none focus:border-[#0B0B0C] focus:ring-0"
-                    />
-                  </div>
-
-                  <div className="flex flex-col border-t border-[#EAEAE7]">
-                    <SwitchRow
-                      label="Recurring monthly"
-                      checked={newIsRecurring}
-                      onToggle={handleToggleRecurring}
-                    />
-
-                    {newIsRecurring && (
-                      <div className="flex items-center justify-between gap-3 py-2.5 border-b border-[#EAEAE7]">
-                        <label
-                          htmlFor="expense-frequency"
-                          className="text-[13px] text-[#71717A]"
-                        >
-                          Frequency
-                        </label>
-                        <Select
-                          id="expense-frequency"
-                          value={newRecurringFrequency}
-                          onChange={e =>
-                            setNewRecurringFrequency(e.target.value as RecurringFrequency)
-                          }
-                          className="!w-auto min-w-[140px] !h-9 !text-[13px]"
-                        >
-                          <option value="weekly">Weekly</option>
-                          <option value="bi-weekly">Bi-weekly</option>
-                          <option value="monthly">Monthly</option>
-                          <option value="quarterly">Quarterly</option>
-                          <option value="yearly">Yearly</option>
-                        </Select>
-                      </div>
+                    {entryType === 'incoming' ? (
+                      <input
+                        id="incoming-source"
+                        type="text"
+                        aria-label="Source"
+                        placeholder="Source (optional)"
+                        value={newSource}
+                        onChange={e => setNewSource(e.target.value)}
+                        className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[13px] bg-white text-[#0B0B0C] placeholder:text-[#A1A1AA] outline-none focus:border-[#0B0B0C] focus:ring-0"
+                      />
+                    ) : (
+                      <input
+                        id="expense-vendor"
+                        type="text"
+                        aria-label="Vendor"
+                        placeholder="Vendor (optional)"
+                        value={newVendor}
+                        onChange={e => setNewVendor(e.target.value)}
+                        className="h-11 w-full border border-[#E4E4E0] rounded-[10px] px-3 text-[13px] bg-white text-[#0B0B0C] placeholder:text-[#A1A1AA] outline-none focus:border-[#0B0B0C] focus:ring-0"
+                      />
                     )}
-
-                    <SwitchRow
-                      label="Subscription"
-                      checked={newIsSubscription}
-                      onToggle={handleToggleSubscription}
-                    />
-                    <SwitchRow
-                      label="Essential"
-                      checked={newIsEssential}
-                      onToggle={() => setNewIsEssential(prev => !prev)}
-                    />
                   </div>
+
+                  {entryType === 'expense' && (
+                    <div className="flex flex-col border-t border-[#EAEAE7]">
+                      <SwitchRow
+                        label="Recurring monthly"
+                        checked={newIsRecurring}
+                        onToggle={handleToggleRecurring}
+                      />
+
+                      {newIsRecurring && (
+                        <div className="flex items-center justify-between gap-3 py-2.5 border-b border-[#EAEAE7]">
+                          <label
+                            htmlFor="expense-frequency"
+                            className="text-[13px] text-[#71717A]"
+                          >
+                            Frequency
+                          </label>
+                          <Select
+                            id="expense-frequency"
+                            value={newRecurringFrequency}
+                            onChange={e =>
+                              setNewRecurringFrequency(e.target.value as RecurringFrequency)
+                            }
+                            className="!w-auto min-w-[140px] !h-9 !text-[13px]"
+                          >
+                            <option value="weekly">Weekly</option>
+                            <option value="bi-weekly">Bi-weekly</option>
+                            <option value="monthly">Monthly</option>
+                            <option value="quarterly">Quarterly</option>
+                            <option value="yearly">Yearly</option>
+                          </Select>
+                        </div>
+                      )}
+
+                      <SwitchRow
+                        label="Subscription"
+                        checked={newIsSubscription}
+                        onToggle={handleToggleSubscription}
+                      />
+                      <SwitchRow
+                        label="Essential"
+                        checked={newIsEssential}
+                        onToggle={() => setNewIsEssential(prev => !prev)}
+                      />
+                    </div>
+                  )}
 
                   <FormError>{formError}</FormError>
                 </div>

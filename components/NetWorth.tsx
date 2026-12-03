@@ -1,9 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { ActiveTab, Loan, NetWorthState, PortfolioAsset, SavingsHistoryRecord, Stock } from '../types';
+import { ActiveTab, Expense, IncomeState, Loan, NetWorthState, PortfolioAsset, SavingsHistoryRecord, Stock } from '../types';
 import { Camera, Check, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { FormError } from './ui';
 import { deleteHistoryRecord, getSavingsHistory, recordSavingsHistory } from '../services/supabaseService';
-import { assetBreakdown, num, totalAssets as sumAssets, totalLoanBalance } from '../utils/finance';
+import {
+  assetBreakdown,
+  monthlyIncomingTotal,
+  monthlySavingsFromUnspent,
+  num,
+  totalAssets as sumAssets,
+  totalLoanBalance,
+} from '../utils/finance';
+import { monthSpend } from '../utils/expenseSummary';
+import { useToday } from './useToday';
 
 export interface NetWorthProps {
   netWorthData: NetWorthState;
@@ -15,6 +24,8 @@ export interface NetWorthProps {
   setHistory: React.Dispatch<React.SetStateAction<SavingsHistoryRecord[]>>;
   onSync?: (overrides?: Record<string, unknown>) => Promise<void>;
   loans?: Loan[];
+  income?: IncomeState;
+  expenses?: Expense[];
   onNavigate?: (tab: ActiveTab) => void;
 }
 
@@ -78,8 +89,11 @@ export const NetWorth: React.FC<NetWorthProps> = ({
   setHistory,
   onSync,
   loans = [],
+  income,
+  expenses = [],
   onNavigate,
 }) => {
+  const today = useToday();
   const [editing, setEditing] = useState(false);
   const [cashDraft, setCashDraft] = useState('');
   const [goldDraft, setGoldDraft] = useState('');
@@ -98,6 +112,17 @@ export const NetWorth: React.FC<NetWorthProps> = ({
   const totalAssetsValue = sumAssets(breakdown);
   const totalLiabilities = loans.length > 0 ? totalLoanBalance(loans) : num(netWorthData.remainingLoan);
   const netWorth = totalAssetsValue - totalLiabilities;
+
+  const monthIncoming = useMemo(
+    () => (income ? monthlyIncomingTotal(income, today) : 0),
+    [income, today],
+  );
+  const monthSpent = useMemo(() => monthSpend(expenses, today), [expenses, today]);
+  const monthlySavings = useMemo(
+    () => monthlySavingsFromUnspent(monthIncoming, monthSpent),
+    [monthIncoming, monthSpent],
+  );
+  const currentMonthName = today.toLocaleDateString('en-US', { month: 'long' });
 
   const sortedHistory = useMemo(
     () => [...history].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()),
@@ -319,6 +344,38 @@ export const NetWorth: React.FC<NetWorthProps> = ({
           </span>
         </div>
       </div>
+
+      {income && monthIncoming > 0 && (
+        <div
+          data-testid="net-worth-monthly-savings"
+          className="bg-white border border-[#EAEAE7] rounded-[14px] p-4 flex items-center justify-between gap-3"
+        >
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="text-[14px] font-medium text-[#0B0B0C]">
+              Auto-saved this month
+            </span>
+            <span className="text-[12px] text-[#71717A] truncate">
+              Unspent from {currentMonthName} incoming cash
+            </span>
+          </div>
+          <div className="flex flex-col items-end gap-0.5 flex-none">
+            <span
+              className={`text-[18px] font-medium tracking-[-0.02em] tabular-nums ${
+                monthlySavings.over > 0 ? 'text-[#DC2626]' : 'text-[#1F8A4C]'
+              }`}
+            >
+              {monthlySavings.over > 0
+                ? `Over by ${fmtEur(monthlySavings.over)}`
+                : fmtEur(monthlySavings.saved)}
+            </span>
+            {monthlySavings.saved > 0 && monthlySavings.savingsRatePct !== null && (
+              <span className="text-[11px] font-medium tabular-nums text-[#1F8A4C]">
+                {monthlySavings.savingsRatePct}% saved
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">

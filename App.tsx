@@ -576,6 +576,8 @@ const AppMain: React.FC = () => {
             setHistory={setHistory}
             onSync={syncCallback}
             loans={loans}
+            income={income}
+            expenses={expenses}
             onNavigate={navigate}
           />
         );

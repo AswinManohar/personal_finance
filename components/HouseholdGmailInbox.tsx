@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Mail, RefreshCw } from 'lucide-react';
-import { Expense, ExpenseCategory, ExpenseOwner } from '../types';
+import { Expense, ExpenseCategory, ExpenseOwner, IncomingEntry } from '../types';
 import {
   confirmGmailCapture,
   dismissGmailCapture,
@@ -14,6 +14,7 @@ import {
   type PendingGmailCapture,
 } from '../services/householdGmail';
 import { berlinYmd, todayYmd } from '../utils/expenseDate';
+import { newId } from '../utils/id';
 import {
   ChipGroup,
   Field,
@@ -28,6 +29,7 @@ import {
 
 interface HouseholdGmailInboxProps {
   onAddExpense: (expense: Expense) => Promise<void>;
+  onAddIncoming?: (entry: IncomingEntry) => Promise<void>;
 }
 
 const formatRelativeTime = (iso: string): string => {
@@ -65,6 +67,7 @@ interface ReviewDialogProps {
   item: PendingGmailCapture;
   onCancel: () => void;
   onConfirmed: (captureId: string, expense: Expense) => Promise<void>;
+  onAddIncoming?: (entry: IncomingEntry) => Promise<void>;
   onDismissed: (captureId: string) => void;
 }
 
@@ -72,9 +75,16 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
   item,
   onCancel,
   onConfirmed,
+  onAddIncoming,
   onDismissed,
 }) => {
   const addable = isHouseholdCaptureAddable(item.kind);
+  const incomingAddable = item.kind === 'incoming' && Boolean(onAddIncoming);
+  const dialogTitle = addable
+    ? 'Review Gmail capture'
+    : incomingAddable
+      ? 'Review incoming cash'
+      : 'Information only';
   const [name, setName] = useState(item.counterparty);
   const [amount, setAmount] = useState(item.amount !== null ? String(item.amount) : '');
   const [category, setCategory] = useState<ExpenseCategory>(ExpenseCategory.OTHER);
@@ -112,6 +122,37 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
     }
   };
 
+  const handleConfirmIncoming = async () => {
+    if (!onAddIncoming) return;
+    const parsedAmount = parseFloat(amount.replace(',', '.'));
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setError('Enter a valid amount greater than zero.');
+      return;
+    }
+    const finalName = name.trim() || item.counterparty;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await onAddIncoming({
+        id: newId(),
+        name: finalName,
+        amount: parsedAmount,
+        date,
+        source: 'Sparkasse',
+        owner,
+      });
+      await dismissGmailCapture(item.id);
+      onDismissed(item.id);
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Failed to add incoming cash. Please try again.',
+      );
+      setSubmitting(false);
+    }
+  };
+
   const handleDismiss = async () => {
     setSubmitting(true);
     setError(null);
@@ -138,7 +179,7 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={addable ? 'Review Gmail capture' : 'Information only'}
+        aria-label={dialogTitle}
         className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[20px] z-50 bg-[#FAFAF9] border-t md:border border-[#EAEAE7] rounded-t-[20px] shadow-[0_-8px_32px_rgba(0,0,0,0.16)] max-h-[90dvh] flex flex-col overflow-hidden animate-sheet-in"
       >
         <div className="flex-none px-5 pt-3 pb-3 flex flex-col gap-3 border-b border-[#EAEAE7]">
@@ -146,7 +187,7 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
 
           <div className="flex items-center justify-between gap-2">
             <h2 className="m-0 text-[17px] font-medium tracking-[-0.01em] text-[#0B0B0C]">
-              {addable ? 'Review Gmail capture' : 'Information only'}
+              {dialogTitle}
             </h2>
             <Pill tone={item.owner === 'partner' ? 'tertiary' : 'neutral'}>
               {item.owner === 'partner' ? 'Partner' : 'Me'}
@@ -157,7 +198,9 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto app-scroll px-5 py-4 flex flex-col gap-3.5">
           {item.kind === 'incoming' && (
             <p className="text-[12px] text-[#71717A] m-0">
-              Incoming credit — not logged as an expense.
+              {incomingAddable
+                ? 'Incoming credit — will be added to your monthly incoming cash.'
+                : 'Incoming credit — not logged as an expense.'}
             </p>
           )}
           {item.kind === 'settlement' && (
@@ -176,7 +219,7 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
             {item.raw_line}
           </p>
 
-          {addable && (
+          {(addable || incomingAddable) && (
             <>
               <Field label="Name" htmlFor="household-gmail-name">
                 <Input
@@ -194,17 +237,19 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
                   onChange={e => setAmount(e.target.value)}
                 />
               </Field>
-              <Field label="Category" htmlFor="household-gmail-category">
-                <Select
-                  id="household-gmail-category"
-                  value={category}
-                  onChange={e => setCategory(e.target.value as ExpenseCategory)}
-                >
-                  {Object.values(ExpenseCategory).map(c => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </Select>
-              </Field>
+              {addable && (
+                <Field label="Category" htmlFor="household-gmail-category">
+                  <Select
+                    id="household-gmail-category"
+                    value={category}
+                    onChange={e => setCategory(e.target.value as ExpenseCategory)}
+                  >
+                    {Object.values(ExpenseCategory).map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
               <Field label="Date" htmlFor="household-gmail-date">
                 <Input
                   id="household-gmail-date"
@@ -214,9 +259,11 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
                 />
               </Field>
               <div className="flex flex-col gap-1.5">
-                <FieldLabel className="ml-1">Owner</FieldLabel>
+                <FieldLabel className="ml-1">
+                  {incomingAddable ? 'Received by' : 'Owner'}
+                </FieldLabel>
                 <ChipGroup
-                  aria-label="Capture owner"
+                  aria-label={incomingAddable ? 'Received by' : 'Capture owner'}
                   value={owner}
                   onChange={setOwner}
                   options={[
@@ -240,6 +287,11 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
               {submitting ? 'Adding…' : 'Confirm & Add'}
             </PrimaryButton>
           )}
+          {incomingAddable && (
+            <PrimaryButton onClick={() => { void handleConfirmIncoming(); }} disabled={submitting}>
+              {submitting ? 'Adding…' : 'Add incoming cash'}
+            </PrimaryButton>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <GhostButton onClick={onCancel} disabled={submitting}>
               Cancel
@@ -256,7 +308,10 @@ const HouseholdCaptureReview: React.FC<ReviewDialogProps> = ({
   return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };
 
-export const HouseholdGmailInbox: React.FC<HouseholdGmailInboxProps> = ({ onAddExpense }) => {
+export const HouseholdGmailInbox: React.FC<HouseholdGmailInboxProps> = ({
+  onAddExpense,
+  onAddIncoming,
+}) => {
   const [connections, setConnections] = useState<GmailConnectionSummary[]>([]);
   const [pending, setPending] = useState<PendingGmailCapture[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -393,7 +448,7 @@ export const HouseholdGmailInbox: React.FC<HouseholdGmailInboxProps> = ({ onAddE
                       {item.owner === 'partner' ? 'Partner' : 'Me'}
                     </Pill>
                     <Pill tone="neutral">{formatRelativeTime(item.posted_at)}</Pill>
-                    {item.kind === 'incoming' && <Pill tone="tertiary">Incoming</Pill>}
+                    {item.kind === 'incoming' && <Pill tone="positive">Incoming</Pill>}
                     {item.kind === 'settlement' && <Pill tone="tertiary">Settlement</Pill>}
                     {item.kind === 'flagged' && <Pill tone="negative">Flagged</Pill>}
                   </span>
@@ -412,6 +467,7 @@ export const HouseholdGmailInbox: React.FC<HouseholdGmailInboxProps> = ({ onAddE
           item={reviewing}
           onCancel={() => setReviewing(null)}
           onConfirmed={handleConfirmed}
+          onAddIncoming={onAddIncoming}
           onDismissed={handleDismissed}
         />
       )}

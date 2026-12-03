@@ -1,4 +1,4 @@
-import { EmergencyFundContribution, Expense, GoalSource, Loan, NetWorthState, PortfolioAsset, RecurringFrequency, Stock } from '../types';
+import { EmergencyFundContribution, Expense, ExpenseOwner, GoalSource, IncomeState, IncomingEntry, Loan, NetWorthState, PortfolioAsset, RecurringFrequency, Stock } from '../types';
 import { inRange, monthBounds } from './expenseDate';
 
 /** Coerce any value to a finite number; invalid input becomes 0. */
@@ -220,4 +220,86 @@ export const monthBudget = (input: { income: number; spent: number; toFund: numb
     left: Math.max(0, remainder),
     over: Math.max(0, -remainder),
   };
+};
+
+/**
+ * Normalise incoming cash entries coming off the wire or out of storage.
+ * Keeps objects with a finite positive amount and non-empty string date,
+ * and coerces owner to `'partner' | 'me'`.
+ */
+export const normaliseIncomingEntries = (raw: unknown): IncomingEntry[] => {
+  if (!Array.isArray(raw)) return [];
+  const entries: IncomingEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.date !== 'string' || rec.date.trim().length === 0) continue;
+    const amount = num(rec.amount);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const name =
+      typeof rec.name === 'string' && rec.name.trim().length > 0
+        ? rec.name.trim()
+        : 'Incoming';
+    const owner: ExpenseOwner = rec.owner === 'partner' ? 'partner' : 'me';
+    const source =
+      typeof rec.source === 'string' && rec.source.trim().length > 0
+        ? rec.source.trim()
+        : undefined;
+    entries.push({
+      id: String(rec.id ?? ''),
+      name,
+      amount,
+      date: rec.date.trim(),
+      ...(source !== undefined ? { source } : {}),
+      owner,
+    });
+  }
+  return entries;
+};
+
+/** Sum of extra incoming entries dated inside `monthBounds(now)` matching `ownerFilter`. */
+export const incomingInMonth = (
+  entries: readonly IncomingEntry[] | undefined,
+  now: Date,
+  ownerFilter: 'all' | ExpenseOwner = 'all',
+): number => {
+  const { lo, hi } = monthBounds(now);
+  return (entries ?? [])
+    .filter(
+      e =>
+        inRange(e.date, lo, hi) &&
+        (ownerFilter === 'all' || (e.owner ?? 'me') === ownerFilter),
+    )
+    .reduce((sum, e) => sum + num(e.amount), 0);
+};
+
+/** Combined monthly incoming cash: base salary for `ownerFilter` plus extra incoming entries in `now`'s month. */
+export const monthlyIncomingTotal = (
+  income: IncomeState | undefined,
+  now: Date,
+  ownerFilter: 'all' | ExpenseOwner = 'all',
+): number => {
+  const salaryMe = num(income?.salaryMe);
+  const salaryPartner = num(income?.salaryPartner);
+  const baseSalary =
+    ownerFilter === 'me'
+      ? salaryMe
+      : ownerFilter === 'partner'
+        ? salaryPartner
+        : salaryMe + salaryPartner;
+  return baseSalary + incomingInMonth(income?.entries, now, ownerFilter);
+};
+
+/** Unspent monthly cash automatically counted as saved, with savings rate percentage. */
+export const monthlySavingsFromUnspent = (
+  incomingTotal: number,
+  spentTotal: number,
+): { saved: number; over: number; savingsRatePct: number | null } => {
+  const incoming = num(incomingTotal);
+  const spent = num(spentTotal);
+  const diff = incoming - spent;
+  const saved = Math.max(0, diff);
+  const over = Math.max(0, -diff);
+  const savingsRatePct = incoming > 0 ? Math.round((diff / incoming) * 1000) / 10 : null;
+  return { saved, over, savingsRatePct };
 };

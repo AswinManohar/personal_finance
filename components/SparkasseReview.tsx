@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { Expense, ExpenseCategory, ExpenseOwner } from '../types';
+import { Expense, ExpenseCategory, ExpenseOwner, IncomingEntry } from '../types';
 import { isAddable } from '../utils/sparkasseEmail';
 import { recallLocalMerchant, learnMerchant } from '../services/advanziaCapture';
 import { newId } from '../utils/id';
@@ -19,11 +19,12 @@ import {
 import { berlinYmd } from '../utils/expenseDate';
 
 /**
- * Turning a captured Kartenumsatz into an expense.
+ * Turning a captured Kartenumsatz into an expense, or an incoming credit into
+ * an IncomingEntry when `onAddIncoming` is supplied.
  *
- * `incoming` and `settlement` items reach this sheet for READING only. They
- * have no save control at all — absent, not disabled — so there is no code path
- * from them to an Expense.
+ * `settlement` items (and `incoming` items when `onAddIncoming` is absent)
+ * reach this sheet for READING only. They have no save control at all —
+ * absent, not disabled — so there is no code path from them to an Expense.
  */
 
 const OWNER_OPTIONS: { value: ExpenseOwner; label: string }[] = [
@@ -36,7 +37,8 @@ export const SparkasseReview: React.FC<{
   onCancel: () => void;
   onDismiss: () => void;
   onConfirm: (expense: Expense) => Promise<void>;
-}> = ({ item, onCancel, onDismiss, onConfirm }) => {
+  onAddIncoming?: (entry: IncomingEntry) => Promise<void>;
+}> = ({ item, onCancel, onDismiss, onConfirm, onAddIncoming }) => {
   const { line } = item;
   const remembered = recallLocalMerchant(line.counterparty);
 
@@ -51,6 +53,12 @@ export const SparkasseReview: React.FC<{
   const [error, setError] = useState<string | null>(null);
 
   const addable = isAddable(line.kind);
+  const incomingAddable = line.kind === 'incoming' && Boolean(onAddIncoming);
+  const dialogTitle = addable
+    ? 'Umsatz prüfen'
+    : incomingAddable
+      ? 'Geldeingang prüfen'
+      : 'Nur zur Information';
 
   const save = async () => {
     const value = parseFloat(amount.replace(',', '.'));
@@ -79,6 +87,31 @@ export const SparkasseReview: React.FC<{
     }
   };
 
+  const saveIncoming = async () => {
+    if (!onAddIncoming) return;
+    const value = parseFloat(amount.replace(',', '.'));
+    if (!Number.isFinite(value) || value <= 0) {
+      setError('Bitte einen gültigen Betrag eingeben.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const finalName = name.trim() || line.counterparty;
+    try {
+      await onAddIncoming({
+        id: newId(),
+        name: finalName,
+        amount: value,
+        date,
+        source: 'Sparkasse',
+        owner,
+      });
+    } catch {
+      setError('Speichern fehlgeschlagen. Bitte erneut versuchen.');
+      setSaving(false);
+    }
+  };
+
   const content = (
     <>
       <div
@@ -89,7 +122,7 @@ export const SparkasseReview: React.FC<{
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={addable ? 'Umsatz prüfen' : 'Nur zur Information'}
+        aria-label={dialogTitle}
         className="fixed left-0 right-0 bottom-0 md:left-1/2 md:right-auto md:bottom-auto md:top-1/2 md:w-[440px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-[20px] z-50 bg-[#FAFAF9] border-t md:border border-[#EAEAE7] rounded-t-[20px] shadow-[0_-8px_32px_rgba(0,0,0,0.16)] max-h-[90dvh] flex flex-col overflow-hidden animate-sheet-in"
       >
         <div className="flex-none px-5 pt-3 pb-3 flex flex-col gap-3 border-b border-[#EAEAE7]">
@@ -101,7 +134,7 @@ export const SparkasseReview: React.FC<{
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <h2 className="m-0 text-[17px] font-medium tracking-[-0.01em] text-[#0B0B0C] truncate">
-                {addable ? 'Umsatz prüfen' : 'Nur zur Information'}
+                {dialogTitle}
               </h2>
               {item.owner === 'partner' && <Pill tone="tertiary">Partner</Pill>}
             </div>
@@ -119,7 +152,9 @@ export const SparkasseReview: React.FC<{
         <div className="flex-1 min-h-0 overflow-y-auto app-scroll px-5 py-4 flex flex-col gap-3.5">
           {line.kind === 'incoming' && (
             <p className="text-[12px] text-[#71717A] m-0">
-              Geldeingang — wird nicht als Ausgabe erfasst.
+              {incomingAddable
+                ? 'Geldeingang — wird deinem monatlichen Einkommen hinzugefügt.'
+                : 'Geldeingang — wird nicht als Ausgabe erfasst.'}
             </p>
           )}
           {line.kind === 'settlement' && (
@@ -144,7 +179,7 @@ export const SparkasseReview: React.FC<{
             {line.raw}
           </p>
 
-          {addable && (
+          {(addable || incomingAddable) && (
             <>
               <Field label="Name" htmlFor="sparkasse-name">
                 <Input
@@ -162,19 +197,21 @@ export const SparkasseReview: React.FC<{
                   onChange={e => setAmount(e.target.value)}
                 />
               </Field>
-              <Field label="Kategorie" htmlFor="sparkasse-category">
-                <Select
-                  id="sparkasse-category"
-                  value={category}
-                  onChange={e => setCategory(e.target.value as ExpenseCategory)}
-                >
-                  {Object.values(ExpenseCategory).map(c => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+              {addable && (
+                <Field label="Kategorie" htmlFor="sparkasse-category">
+                  <Select
+                    id="sparkasse-category"
+                    value={category}
+                    onChange={e => setCategory(e.target.value as ExpenseCategory)}
+                  >
+                    {Object.values(ExpenseCategory).map(c => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
               <Field label="Datum" htmlFor="sparkasse-date">
                 <Input
                   id="sparkasse-date"
@@ -184,9 +221,11 @@ export const SparkasseReview: React.FC<{
                 />
               </Field>
               <div className="flex items-center justify-between gap-3 pt-1">
-                <span className="text-[13px] font-medium text-[#0B0B0C]">Paid by</span>
+                <span className="text-[13px] font-medium text-[#0B0B0C]">
+                  {incomingAddable ? 'Received by' : 'Paid by'}
+                </span>
                 <ChipGroup
-                  aria-label="Paid by"
+                  aria-label={incomingAddable ? 'Received by' : 'Paid by'}
                   value={owner}
                   onChange={setOwner}
                   options={OWNER_OPTIONS}
@@ -202,10 +241,15 @@ export const SparkasseReview: React.FC<{
           data-testid="sheet-actions"
           className="flex-none border-t border-[#EAEAE7] bg-[#FAFAF9] px-5 pt-3 app-sheet-safe flex flex-col gap-2.5"
         >
-          {/* Absent, not disabled, for incoming and settlement. */}
+          {/* Absent, not disabled, for settlement and read-only incoming. */}
           {addable && (
             <PrimaryButton onClick={() => { void save(); }} disabled={saving}>
               {saving ? 'Speichern…' : 'Hinzufügen'}
+            </PrimaryButton>
+          )}
+          {incomingAddable && (
+            <PrimaryButton onClick={() => { void saveIncoming(); }} disabled={saving}>
+              {saving ? 'Speichern…' : 'Als Einnahme speichern'}
             </PrimaryButton>
           )}
           <div className="grid grid-cols-2 gap-2.5">
